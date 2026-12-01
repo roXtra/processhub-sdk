@@ -70,7 +70,7 @@
     "@types/luxon": "^3.7.6",
     "@types/mocha": "^10.0.10",
     "@types/node": "24.19.4",
-    "@types/react": "^18.3.31",
+    "@types/react": "^18.3.32",
     "@types/sqlstring": "^2.3.2",
     "@types/utf8": "^3.0.3",
     "@typescript/native": "npm:typescript@^7.0.2",
