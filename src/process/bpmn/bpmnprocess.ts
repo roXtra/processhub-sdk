@@ -155,7 +155,8 @@ export class BpmnProcess {
     elements.forEach((element) => {
       const extVals = getExtensionValues(element);
       if (extVals) {
-        const taskFields = getExtensionValues(element).fieldDefinitions;
+        // Reuse the extensions to avoid parsing the form JSON twice.
+        const taskFields = extVals.fieldDefinitions;
         if (taskFields && taskFields.length > 0) {
           // Currently all tasks have their own fieldDefinitions. It might happen that they have different configs
           // -> add the first one we find to the result set
