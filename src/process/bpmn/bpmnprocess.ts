@@ -160,8 +160,8 @@ export class BpmnProcess {
         if (taskFields && taskFields.length > 0) {
           // Currently all tasks have their own fieldDefinitions. It might happen that they have different configs
           // -> add the first one we find to the result set
-          taskFields.map((taskField) => {
-            if (fieldDefinitions.find((fieldDefinition) => fieldDefinition.name === taskField.name) == null) {
+          taskFields.forEach((taskField) => {
+            if (!fieldDefinitions.some((fieldDefinition) => fieldDefinition.name === taskField.name)) {
               fieldDefinitions.push(taskField);
             }
           });
