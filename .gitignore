@@ -6,3 +6,5 @@ coverage/
 /tsconfig.tsbuildinfo
 /*.tgz
 .idea
+
+/.cache/processhub-sdk-tasks/
