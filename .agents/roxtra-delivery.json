@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "owners": [
+    {
+      "id": "processhub-sdk",
+      "paths": [
+        "src/",
+        ".github/",
+        ".agents/roxtra-delivery.json",
+        ".codex/agents/processhub_sdk_reviewer.toml",
+        ".gitattributes",
+        ".gitignore",
+        ".npmignore",
+        ".npmrc",
+        ".oxlintrc.json",
+        ".prettierignore",
+        ".prettierrc",
+        "AGENTS.md",
+        "README.md",
+        "eslint.config.js",
+        "package.json",
+        "package-lock.json",
+        "shim.js",
+        "tsconfig.json"
+      ],
+      "guidance": [
+        "AGENTS.md#workflow-ownership",
+        "AGENTS.md#consumer-compatibility"
+      ],
+      "verification": [
+        "AGENTS.md#verification"
+      ],
+      "reviewer": ".codex/agents/processhub_sdk_reviewer.toml",
+      "taskRecordDirectory": ".cache/processhub-sdk-tasks"
+    }
+  ],
+  "peerRepositories": [
+    {
+      "directoryName": "ProcessHub",
+      "ownerId": "processhub"
+    }
+  ]
+}
