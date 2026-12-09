@@ -177,8 +177,13 @@ export default tseslint.config(
       "src/process/types/",
     ],
   },
-  // Security findings remain visible without making warnings fail the build.
   eslintPluginSecurity.configs.recommended,
+  {
+    rules: {
+      "security/detect-bidi-characters": "error",
+      "security/detect-object-injection": "off",
+    },
+  },
   // Keep Prettier after lint rules and before the Oxlint compatibility configuration.
   {
     ...eslintPluginPrettier,
