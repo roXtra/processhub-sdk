@@ -28,7 +28,8 @@ const successResponseSchema = IBaseReplySchema.required().prefs({ allowUnknown: 
 function getSuccessResponse(data: unknown, method: "getJson" | "postJson", url: string): IBaseMessage {
   const { error } = successResponseSchema.validate(data);
   if (error) {
-    throw new TypeError("Invalid legacy API response body.", { cause: error });
+    const fields = error.details.map(({ path, type }) => `${path.join(".") || "body"} (${type})`).join(", ");
+    throw new TypeError(`Invalid legacy API response body. ${fields}`);
   }
 
   // Older endpoints can omit the type marker. Preserve their payload and the published return type.

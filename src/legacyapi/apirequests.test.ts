@@ -1,4 +1,5 @@
 import { rejects } from "node:assert/strict";
+import { format } from "node:util";
 import { expect } from "chai";
 import axios, { AxiosAdapter } from "axios";
 import { ApiResult, API_FAILED, IBaseError } from "./apiinterfaces.js";
@@ -28,6 +29,25 @@ describe("legacy API HTTP responses", () => {
     const adapter: AxiosAdapter = (config) => Promise.resolve({ status, statusText: "", data, headers: {}, config });
     axios.defaults.adapter = adapter;
   }
+
+  it("logs validation details without POST response values", async () => {
+    respond(ApiResult.API_OK, { type: "OK", result: "invalid result marker", document: { description: "response body marker" } });
+    const logs: string[] = [];
+    const originalConsoleError = console.error;
+    console.error = (...args: unknown[]) => {
+      logs.push(format(...args));
+    };
+    try {
+      const result = await postJson(path, { moduleId: 1 }, { accessToken: "test-token", showErrorModal: false });
+      expect(result).to.deep.equal({ type: API_FAILED, result: ApiResult.API_ERROR_UNKNOWN });
+    } finally {
+      console.error = originalConsoleError;
+    }
+    expect(logs).to.have.length(1);
+    expect(logs[0]).to.contain("result (number.base)");
+    expect(logs[0]).not.to.contain("invalid result marker");
+    expect(logs[0]).not.to.contain("response body marker");
+  });
 
   for (const [method, request] of [
     ["GET", getJson],

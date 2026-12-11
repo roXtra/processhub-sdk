@@ -70,6 +70,13 @@ describe("BPMN JSON extensions", () => {
     expect(extensions.fieldDefinitions?.[1]).to.include({ name: "Confirmed", type: "ProcessHubCheckbox", isRequired: false });
   });
 
+  it("loads legacy user-form fields without a required flag", () => {
+    const legacy = { properties: { title: { title: "Title", customWidgetClass: "ProcessHubTextInput" } } };
+    const extensions = readExtensions([["processhub-userform", JSON.stringify(legacy)]]);
+    expect(extensions.fieldDefinitions).to.have.length(1);
+    expect(extensions.fieldDefinitions?.[0]).to.include({ name: "Title", type: "ProcessHubTextInput", isRequired: false });
+  });
+
   it("preserves the meaning of older empty selections", () => {
     for (const value of ["", "[]", "null", "{}"]) {
       expect(readExtensions([["fields-which-should-send", value]]).fieldsWhichShouldSend).to.deep.equal([]);

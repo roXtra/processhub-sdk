@@ -67,7 +67,7 @@ const userForm = Joi.alternatives<IFieldDefinition[] | ILegacySchema>([
           title: storedText.required(),
           // ProcessHubCheckbox is still present in stored property-map user forms.
           customWidgetClass: storedFieldType.valid("ProcessHubCheckbox").required(),
-          required: Joi.boolean().required(),
+          required: Joi.boolean().default(false),
         }),
       )
       .required(),

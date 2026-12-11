@@ -31,8 +31,7 @@ describe("sdk", function () {
           });
       });
 
-      // eslint-disable-next-line no-only-tests/no-only-tests
-      it.only("should resolve if url is reachable", async () => {
+      it("should resolve if url is reachable", async () => {
         const request: AxiosRequestConfig = {
           headers: {
             "User-Agent": "ProcessHubSDK-Test",
