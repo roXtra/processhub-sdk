@@ -50,6 +50,17 @@ describe("sdk", function () {
         });
       });
 
+      describe("parseRule", function () {
+        it("preserves checked and unchecked checklist values", function () {
+          const rule = StringTools.parseRule(`field['Checklist'] == {"Done":true,"Open":false}`);
+          expect(rule.value).to.deep.equal({ Done: true, Open: false });
+        });
+
+        it("rejects a checklist object with a non-boolean value", function () {
+          expect(() => StringTools.parseRule(`field['Checklist'] == {"Done":"true"}`)).to.throw(SyntaxError, "Expected a checklist object with boolean values.");
+        });
+      });
+
       describe("Querybuilder", function () {
         const editTestParameters: { query: string; expectedGroup: Group; guid: string }[] = [
           {

@@ -200,6 +200,10 @@ export function parseNestedElement(query: string, nestedElements: NestedElements
   }
 }
 
+function isBooleanMap(value: unknown): value is Record<string, boolean> {
+  return typeof value === "object" && value !== null && !Array.isArray(value) && Object.values(value).every((entry: unknown) => typeof entry === "boolean");
+}
+
 /**
  * Returns a Rule object parsed from a string expression like "(field['Title'] == 'Process')"
  * @param rule
@@ -222,7 +226,11 @@ export function parseRule(rule: string): Rule {
       // Normal text
       res.value = match[8];
     } else if (match[9]) {
-      res.value = JSON.parse(match[9]); // Object (checklist)
+      const checklist: unknown = JSON.parse(match[9]);
+      if (!isBooleanMap(checklist)) {
+        throw new SyntaxError("Expected a checklist object with boolean values.");
+      }
+      res.value = checklist;
     } else if (match[10] === "''") {
       // Empty text
       res.value = "";

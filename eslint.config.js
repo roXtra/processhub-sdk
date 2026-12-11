@@ -190,4 +190,11 @@ export default tseslint.config(
   },
   // Rules checked by Oxlint run once; remaining checks stay in ESLint.
   ...eslintPluginOxlint.buildFromOxlintConfigFile(`${import.meta.dirname}/.oxlintrc.json`),
+  {
+    name: "sdk/unsafe-assignment-boundary-pilot",
+    files: ["src/legacyapi/apirequests.ts", "src/process/bpmn/bpmnextensions.ts", "src/servicetask/configfile.ts", "src/tools/stringtools.ts"],
+    rules: {
+      "@typescript-eslint/no-unsafe-assignment": "warn",
+    },
+  },
 );
