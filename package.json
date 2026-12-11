@@ -21,15 +21,27 @@
   "bugs": {
     "url": "https://github.com/roXtra/processhub-sdk/issues"
   },
-  "nyc": {
-    "extends": "@istanbuljs/nyc-config-typescript",
+  "c8": {
     "all": true,
-    "check-coverage": false,
+    "src": [
+      "lib"
+    ],
+    "include": [
+      "lib/**/*.js"
+    ],
+    "exclude": [
+      "**/*.test.js",
+      "lib/test/**"
+    ],
+    "reporter": [
+      "lcov",
+      "text-summary"
+    ],
+    "check-coverage": true,
     "branches": 5,
     "lines": 10,
     "functions": 5,
-    "statements": 10,
-    "exclude": []
+    "statements": 10
   },
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
@@ -54,8 +66,8 @@
     "build": "rimraf ./lib && tsc && npm run copytypings",
     "test": "npm run build && npm run lint && npm run testcoverage",
     "lint": "oxlint ./src && eslint ./src",
-    "testall": "mocha \"./lib/**/*.test.js\" --exit --timeout 10000 --recursive",
-    "testcoverage": "nyc --reporter=lcov --reporter=text-summary npm run testall",
+    "testall": "mocha \"./lib/**/*.test.js\" --exit --timeout 10000 --recursive --forbid-only",
+    "testcoverage": "c8 npm run testall",
     "copytypings": "copyfiles -u 1 \"src/**/*.d.ts\" lib && copyfiles -u 1 \"src/*.d.ts\" lib && copyfiles -u 1 src/process/types/index.d.ts lib",
     "jscpd": "jscpd ./src --ignore \"*/**/*.test.ts\"",
     "release-bump-preview-version": "npm run check:format && npm run lint && npm version prerelease",
@@ -63,7 +75,6 @@
     "format": "prettier --config .prettierrc -w ./src"
   },
   "devDependencies": {
-    "@istanbuljs/nyc-config-typescript": "^1.0.2",
     "@types/base-64": "^1.0.2",
     "@types/chai": "^5.2.3",
     "@types/lodash": "^4.17.28",
@@ -74,6 +85,7 @@
     "@types/sqlstring": "^2.3.2",
     "@types/utf8": "^3.0.3",
     "@typescript/native": "npm:typescript@^7.0.2",
+    "c8": "^12.0.0",
     "chai": "^6.3.0",
     "chai-exclude": "^3.0.1",
     "copyfiles": "^2.4.1",
@@ -88,7 +100,6 @@
     "eslint-plugin-security": "^4.2.1",
     "globals": "^17.15.0",
     "mocha": "^12.0.3",
-    "nyc": "^18.0.0",
     "oxlint": "^1.96.0",
     "oxlint-tsgolint": "^7.0.2009",
     "prettier": "^3.10.2",
