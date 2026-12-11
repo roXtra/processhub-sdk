@@ -94,7 +94,10 @@ describe("tools", function () {
         for (const locale of supportedLanguages) {
           // Skip zh-CN, es-ES and fr-FR due to ubuntu Update, should be removed in the future
           if (["en-US", "zh-CN", "es-ES", "fr-FR"].includes(locale)) continue;
-          expect(getFormattedDateTime(now, locale), "Unexpected getFormattedDateTime output for " + locale).to.equal(localeTranslation[locale]);
+          const formatted = getFormattedDateTime(now, locale);
+          // ICU versions differ in the space before the day period in zh-HK.
+          const normalized = locale === "zh-HK" ? formatted.replace("\u2009下午", " 下午") : formatted;
+          expect(normalized, "Unexpected getFormattedDateTime output for " + locale).to.equal(localeTranslation[locale]);
         }
       });
     });

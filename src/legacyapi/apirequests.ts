@@ -1,5 +1,5 @@
 import { getErrorHandlers } from "./errorhandler.js";
-import { IBaseRequest, ApiResult, IBaseError, IBaseMessage, API_FAILED } from "./apiinterfaces.js";
+import { IBaseRequest, ApiResult, IBaseError, IBaseMessage, IBaseReplySchema, API_FAILED } from "./apiinterfaces.js";
 import { getBackendUrl, getBasePath } from "../config.js";
 import isEmpty from "lodash/isEmpty.js";
 import fetchWithTimeout, { RequestTimedOutPrefix } from "../tools/fetchwithtimeout.js";
@@ -21,6 +21,24 @@ function getResponseError(response: AxiosResponse<unknown>): IBaseError {
     if ("errorCode" in data && typeof data.errorCode === "string") error.errorCode = data.errorCode;
   }
   return error;
+}
+
+const successResponseSchema = IBaseReplySchema.required().prefs({ allowUnknown: true, convert: false });
+
+function getSuccessResponse(data: unknown, method: "getJson" | "postJson", url: string): IBaseMessage {
+  const { error } = successResponseSchema.validate(data);
+  if (error) {
+    const fields = error.details.map(({ path, type }) => `${path.join(".") || "body"} (${type})`).join(", ");
+    throw new TypeError(`Invalid legacy API response body. ${fields}`);
+  }
+
+  // Older endpoints can omit the type marker. Preserve their payload and the published return type.
+  const reply = data as IBaseMessage;
+  if (reply.result !== ApiResult.API_OK) {
+    console.log(method + " " + url + ": " + String(reply.result));
+    console.log(reply);
+  }
+  return reply;
 }
 
 // Api-Aufruf per GET
@@ -70,17 +88,8 @@ export async function getJson<Request extends IBaseRequest>(path: string, reques
   try {
     const response = await fetchWithTimeout(url, req, options.timeoutInMs ?? 120000); // Default 2 minutes timeout
     switch (response.status) {
-      case 200: {
-        const json = response.data;
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-        if (json.result !== ApiResult.API_OK) {
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-          console.log("getJson " + url + ": " + String(json.result));
-          console.log(json);
-        }
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-return
-        return json;
-      }
+      case 200:
+        return getSuccessResponse(response.data, "getJson", url);
       default: {
         const error = getResponseError(response);
         getErrorHandlers().forEach((h) => h.handleError(error, path, showErrorModal));
@@ -142,17 +151,8 @@ export async function postJson<Request extends IBaseRequest>(path: string, reque
   try {
     const response = await fetchWithTimeout(url, req, options.timeoutInMs);
     switch (response.status) {
-      case 200: {
-        const json = response.data;
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-        if (json.result !== ApiResult.API_OK) {
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-          console.log("postJson " + url + ": " + String(json.result));
-          console.log(json);
-        }
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-return
-        return json;
-      }
+      case 200:
+        return getSuccessResponse(response.data, "postJson", url);
       default: {
         const error = getResponseError(response);
         getErrorHandlers().forEach((h) => h.handleError(error, path, showErrorModal));
