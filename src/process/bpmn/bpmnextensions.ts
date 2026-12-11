@@ -16,10 +16,10 @@ import { Processhub } from "modeler/bpmn/processhub";
 import { bpmnModdleInstance } from "./bpmnmoddlehelper.js";
 import {
   convertFieldConfig,
+  IFieldConfigSchema,
   IServiceActionConfigFieldSchema,
   ITaskIdRequiredFieldsNeeded,
   ITaskIdRequiredFieldsNeededSchema,
-  NestedFieldPropsSchema,
 } from "../../data/datainterfaces.js";
 import { IFieldDefinition } from "../../data/ifielddefinition.js";
 import { FieldTypeOptions } from "../../data/ifieldvalue.js";
@@ -41,17 +41,12 @@ const serviceTaskConfig = Joi.object<IServiceTaskConfigObject>({
   selectedActionId: storedText.required(),
   // Older service forms can omit the value of an unselected control.
   fields: Joi.array()
-    .items(IServiceActionConfigFieldSchema.keys({ value: storedText.optional() }))
+    .items(IServiceActionConfigFieldSchema.fork("value", (field) => field.optional()))
     .required(),
 });
-const requiredFields = Joi.array<ITaskIdRequiredFieldsNeeded[]>().items(ITaskIdRequiredFieldsNeededSchema);
-const fieldConfig = Joi.object({
-  conditionExpression: storedText,
-  conditionBuilderMode: Joi.boolean(),
-  validationExpression: storedText,
-  validationBuilderMode: Joi.boolean(),
-  nestedFieldProps: NestedFieldPropsSchema,
-});
+const requiredFields = Joi.array().items<ITaskIdRequiredFieldsNeeded>(ITaskIdRequiredFieldsNeededSchema);
+// Stored models can omit settings filled in by convertFieldConfig.
+const fieldConfig = IFieldConfigSchema.fork(["conditionExpression", "conditionBuilderMode", "validationExpression", "validationBuilderMode"], (field) => field.optional());
 const userForm = Joi.alternatives<IFieldDefinition[] | ILegacySchema>([
   Joi.array().items(
     Joi.object<IFieldDefinition>({

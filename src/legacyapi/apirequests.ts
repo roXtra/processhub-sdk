@@ -23,10 +23,10 @@ function getResponseError(response: AxiosResponse<unknown>): IBaseError {
   return error;
 }
 
-const successResponseSchema = IBaseReplySchema.required();
+const successResponseSchema = IBaseReplySchema.required().prefs({ allowUnknown: true, convert: false });
 
 function getSuccessResponse(data: unknown, method: "getJson" | "postJson", url: string): IBaseMessage {
-  const { error } = successResponseSchema.validate(data, { allowUnknown: true, convert: false });
+  const { error } = successResponseSchema.validate(data);
   if (error) {
     throw new TypeError("Invalid legacy API response body.", { cause: error });
   }
