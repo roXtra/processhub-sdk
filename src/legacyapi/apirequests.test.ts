@@ -1,10 +1,11 @@
+import { rejects } from "node:assert/strict";
 import { expect } from "chai";
 import axios, { AxiosAdapter } from "axios";
 import { ApiResult, API_FAILED, IBaseError } from "./apiinterfaces.js";
 import { getJson, postJson } from "./apirequests.js";
 import { IErrorHandler, registerErrorHandler, removeErrorHandler } from "./errorhandler.js";
 
-describe("legacy API HTTP error responses", () => {
+describe("legacy API HTTP responses", () => {
   const path = "/api/process/linkreportdraft";
   const message = "The document is archived. (Document ID: 123)";
   let originalAdapter: typeof axios.defaults.adapter;
@@ -70,6 +71,37 @@ describe("legacy API HTTP error responses", () => {
         expect(await request(path, { moduleId: 1 }, { accessToken: "test-token" })).to.equal(data);
         expect(calls).to.have.length(0);
       });
+
+      it("preserves successful payloads that omit an envelope field", async () => {
+        for (const data of [
+          { result: ApiResult.API_OK, records: [{ id: 1 }] },
+          { type: "OK", records: [{ id: 1 }] },
+        ]) {
+          respond(ApiResult.API_OK, data);
+          expect(await request(path, { moduleId: 1 }, { accessToken: "test-token" })).to.equal(data);
+        }
+        expect(calls).to.have.length(0);
+      });
+
+      for (const [label, body] of [
+        ["missing body", undefined],
+        ["non-object body", []],
+        ["non-numeric result", { type: "OK", result: "200" }],
+        ["non-string type marker", { type: 200, result: ApiResult.API_OK }],
+      ] as const) {
+        it(`fails the request for a successful HTTP status with a ${label}`, async () => {
+          respond(ApiResult.API_OK, body);
+          const reply = request(path, { moduleId: 1 }, { accessToken: "test-token", showErrorModal: false });
+          if (method === "GET") {
+            await rejects(reply, /Invalid legacy API response body/);
+            expect(calls).to.have.length(0);
+          } else {
+            const error = { type: API_FAILED, result: ApiResult.API_ERROR_UNKNOWN };
+            expect(await reply).to.deep.equal(error);
+            expect(calls).to.deep.equal([{ error, path, showErrorModal: false }]);
+          }
+        });
+      }
     });
   }
 });

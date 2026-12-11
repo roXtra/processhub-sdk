@@ -1,10 +1,114 @@
-import { TaskSettingsValueType, BpmnExtensionName, ITaskExtensions } from "../processinterfaces.js";
+import Joi from "joi";
+import {
+  TaskSettingsValueType,
+  BpmnExtensionName,
+  ITaskExtensions,
+  ILinkedDocTypes,
+  IMailStartEventContent,
+  IScriptTaskCodeObject,
+  IServiceTaskConfigObject,
+  ISubProcessFieldMapping,
+} from "../processinterfaces.js";
 import { Bpmn } from "modeler/bpmn/bpmn";
 import { replaceOldFieldSyntax } from "../../tools/stringtools.js";
 import { ILegacySchema, updateLegacyFieldDefinitions } from "../../data/datatools.js";
 import { Processhub } from "modeler/bpmn/processhub";
 import { bpmnModdleInstance } from "./bpmnmoddlehelper.js";
-import { convertFieldConfig } from "../../data/datainterfaces.js";
+import {
+  convertFieldConfig,
+  IServiceActionConfigFieldSchema,
+  ITaskIdRequiredFieldsNeeded,
+  ITaskIdRequiredFieldsNeededSchema,
+  NestedFieldPropsSchema,
+} from "../../data/datainterfaces.js";
+import { IFieldDefinition } from "../../data/ifielddefinition.js";
+import { FieldTypeOptions } from "../../data/ifieldvalue.js";
+
+const storedText = Joi.string().allow("");
+const storedFieldType = Joi.string().valid(...FieldTypeOptions);
+const stringList = Joi.array<string[]>().items(storedText);
+const fieldSelection = Joi.alternatives<string[] | Record<string, never> | null>([stringList, Joi.object<Record<string, never>>().length(0), Joi.valid(null)]);
+
+const fieldReference = Joi.object({ name: storedText.required(), type: storedFieldType.required() });
+const subProcessMappings = Joi.array().items(
+  Joi.object<ISubProcessFieldMapping>({ id: storedText.required(), in: fieldReference, out: fieldReference, subProcessField: fieldReference }),
+);
+const scriptTaskCodeObjects = Joi.array().items(
+  Joi.object<IScriptTaskCodeObject>({ field: storedText, operator: Joi.string().valid("clear", "set", "add"), value: storedText }),
+);
+const serviceTaskConfig = Joi.object<IServiceTaskConfigObject>({
+  selectedServiceId: storedText.required(),
+  selectedActionId: storedText.required(),
+  // Older service forms can omit the value of an unselected control.
+  fields: Joi.array()
+    .items(IServiceActionConfigFieldSchema.keys({ value: storedText.optional() }))
+    .required(),
+});
+const requiredFields = Joi.array<ITaskIdRequiredFieldsNeeded[]>().items(ITaskIdRequiredFieldsNeededSchema);
+const fieldConfig = Joi.object({
+  conditionExpression: storedText,
+  conditionBuilderMode: Joi.boolean(),
+  validationExpression: storedText,
+  validationBuilderMode: Joi.boolean(),
+  nestedFieldProps: NestedFieldPropsSchema,
+});
+const userForm = Joi.alternatives<IFieldDefinition[] | ILegacySchema>([
+  Joi.array().items(
+    Joi.object<IFieldDefinition>({
+      name: storedText.required(),
+      type: storedFieldType.required(),
+      isRequired: Joi.boolean().required(),
+      isRestricted: Joi.boolean(),
+      inlineEditingActive: Joi.boolean(),
+      auditQuestionsMode: Joi.string().valid("plan", "answer"),
+      config: fieldConfig.required(),
+    }),
+  ),
+  Joi.object<ILegacySchema>({
+    properties: Joi.object()
+      .pattern(
+        storedText,
+        Joi.object({
+          title: storedText.required(),
+          // ProcessHubCheckbox is still present in stored property-map user forms.
+          customWidgetClass: storedFieldType.valid("ProcessHubCheckbox").required(),
+          required: Joi.boolean().required(),
+        }),
+      )
+      .required(),
+  }),
+]);
+const linkedDocTypes = Joi.alternatives<ILinkedDocTypes | []>([
+  Joi.object<ILinkedDocTypes>({ allDocTypes: Joi.boolean().required(), docTypeIds: Joi.array().items(Joi.number().integer()) }),
+  Joi.array<[]>().length(0),
+]);
+const mailStartEventContent = Joi.object<IMailStartEventContent>({
+  senderMail: storedText,
+  subject: storedText,
+  body: storedText,
+  replyTo: storedText,
+});
+
+function readJsonExtension<T>(name: BpmnExtensionName, body: string, schema: Joi.Schema<T>, syntaxFallback?: T): T {
+  let value: unknown;
+  try {
+    value = JSON.parse(body);
+  } catch (error) {
+    if (!(error instanceof SyntaxError) || syntaxFallback === undefined) {
+      throw error;
+    }
+    console.log(error);
+    return syntaxFallback;
+  }
+
+  // Keep the existing fallback for invalid JSON syntax. Reject a wrong data shape so a malformed
+  // field or role selection cannot turn into a meaningful empty selection.
+  const result = schema.validate(value, { allowUnknown: true, convert: false });
+  if (result.error) {
+    throw new TypeError(`Invalid data for BPMN extension "${name}": ${result.error.message}`);
+  }
+  return result.value;
+}
 
 export function getExtensionValues(activityObject: Bpmn.IActivity | undefined): ITaskExtensions {
   const returnValue: ITaskExtensions = {
@@ -53,7 +157,8 @@ export function getExtensionValues(activityObject: Bpmn.IActivity | undefined): 
   for (const values of activityObject.extensionElements.values) {
     if (values != null && values.$children != null) {
       for (const child of values.$children) {
-        switch (child.name as BpmnExtensionName) {
+        const name = child.name as BpmnExtensionName;
+        switch (name) {
           case "sequenceflow-expression":
             returnValue.sequenceFlowExpression = child.$body ? replaceOldFieldSyntax(child.$body) : child.$body;
             break;
@@ -64,7 +169,7 @@ export function getExtensionValues(activityObject: Bpmn.IActivity | undefined): 
             returnValue.subProcessId = child.$body;
             break;
           case "subprocess-fieldmapping":
-            returnValue.subProcessFieldMapping = child.$body ? JSON.parse(child.$body) : [];
+            returnValue.subProcessFieldMapping = child.$body ? readJsonExtension(name, child.$body, subProcessMappings) : [];
             break;
           case "subprocess-starteventid":
             returnValue.subProcessStartEventId = child.$body;
@@ -121,51 +226,24 @@ export function getExtensionValues(activityObject: Bpmn.IActivity | undefined): 
             returnValue.scriptTaskCode = child.$body;
             break;
           case "script-task-code-objects":
-            returnValue.scriptTaskCodeObjects = child.$body ? JSON.parse(child.$body) : [];
+            returnValue.scriptTaskCodeObjects = child.$body ? readJsonExtension(name, child.$body, scriptTaskCodeObjects) : [];
             break;
           case "service-task-config-object":
             if (child.$body) {
-              returnValue.serviceTaskConfigObject = JSON.parse(child.$body);
+              returnValue.serviceTaskConfigObject = readJsonExtension(name, child.$body, serviceTaskConfig);
             }
             break;
-          case "fields-which-should-send":
-            try {
-              if (child.$body && child.$body.length > 0) {
-                returnValue.fieldsWhichShouldSend = JSON.parse(child.$body);
-              } else {
-                returnValue.fieldsWhichShouldSend = [];
-              }
-            } catch (ex) {
-              console.log(ex);
-              returnValue.fieldsWhichShouldSend = [];
-            }
+          case "fields-which-should-send": {
+            // Legacy empty selections were also stored as null or an empty object.
+            const selection = child.$body ? readJsonExtension(name, child.$body, fieldSelection, []) : [];
+            returnValue.fieldsWhichShouldSend = Array.isArray(selection) ? selection : [];
             break;
+          }
           case "attachmentfields-which-should-send":
-            try {
-              if (child.$body && child.$body.length > 0) {
-                returnValue.sendTaskAttachmentFields = JSON.parse(child.$body);
-              } else {
-                returnValue.sendTaskAttachmentFields = [];
-              }
-            } catch (ex) {
-              console.log(ex);
-              returnValue.sendTaskAttachmentFields = [];
-            }
+            returnValue.sendTaskAttachmentFields = child.$body ? readJsonExtension(name, child.$body, stringList, []) : [];
             break;
           case "required-fields-needed":
-            {
-              try {
-                if (child.$body) {
-                  returnValue.requiredFieldsNeeded = JSON.parse(child.$body);
-                } else {
-                  returnValue.requiredFieldsNeeded = [];
-                }
-              } catch (ex) {
-                console.log(ex);
-
-                returnValue.requiredFieldsNeeded = [];
-              }
-            }
+            returnValue.requiredFieldsNeeded = child.$body ? readJsonExtension(name, child.$body, requiredFields, []) : [];
             break;
           case "save-decision-in-fields":
             returnValue.saveDecisionInFieldContents = child.$body !== "false";
@@ -176,24 +254,12 @@ export function getExtensionValues(activityObject: Bpmn.IActivity | undefined): 
             }
             break;
           case "send-task-receiver":
-            {
-              try {
-                if (child.$body) {
-                  returnValue.sendTaskReceiver = JSON.parse(child.$body);
-                } else {
-                  returnValue.sendTaskReceiver = [];
-                }
-              } catch (ex) {
-                console.log(ex);
-
-                returnValue.sendTaskReceiver = [];
-              }
-            }
+            returnValue.sendTaskReceiver = child.$body ? readJsonExtension(name, child.$body, stringList, []) : [];
             break;
           case "processhub-userform":
             if (child.$body) {
-              const definitions: ILegacySchema = JSON.parse(child.$body);
-              returnValue.fieldDefinitions = updateLegacyFieldDefinitions(definitions);
+              const definitions = readJsonExtension(name, child.$body, userForm);
+              returnValue.fieldDefinitions = Array.isArray(definitions) ? definitions : updateLegacyFieldDefinitions(definitions);
               returnValue.fieldDefinitions.forEach((d) => (d.config = convertFieldConfig(d.config)));
             }
             break;
@@ -208,27 +274,20 @@ export function getExtensionValues(activityObject: Bpmn.IActivity | undefined): 
             break;
           case "busevent-types":
             if (child.$body && child.$body.length > 0) {
-              returnValue.busEventTypes = JSON.parse(child.$body);
+              returnValue.busEventTypes = readJsonExtension(name, child.$body, stringList);
             }
             break;
           case "signalcatchevent-roles":
-            try {
-              if (child.$body && child.$body.length > 0) {
-                returnValue.signalCatchEventRoles = JSON.parse(child.$body);
-              } else {
-                returnValue.signalCatchEventRoles = [];
-              }
-            } catch (ex) {
-              console.log(ex);
-              returnValue.signalCatchEventRoles = [];
-            }
+            returnValue.signalCatchEventRoles = child.$body ? readJsonExtension(name, child.$body, stringList, []) : [];
             break;
           case "copy-fields":
             returnValue.copyFields = child.$body === "true";
             break;
-          case "linked-doc-types":
-            returnValue.linkedDocTypes = child.$body ? JSON.parse(child.$body) : [];
+          case "linked-doc-types": {
+            const selection = child.$body ? readJsonExtension(name, child.$body, linkedDocTypes) : [];
+            returnValue.linkedDocTypes = Array.isArray(selection) ? { allDocTypes: false, docTypeIds: [] } : selection;
             break;
+          }
           case "busmessage-type":
             returnValue.busMessageType = child.$body;
             break;
@@ -236,7 +295,7 @@ export function getExtensionValues(activityObject: Bpmn.IActivity | undefined): 
             returnValue.mailAttachmentField = child.$body;
             break;
           case "mail-start-event-content":
-            returnValue.mailStartEventContent = child.$body ? JSON.parse(child.$body) : undefined;
+            returnValue.mailStartEventContent = child.$body ? readJsonExtension(name, child.$body, mailStartEventContent) : undefined;
             break;
           case "todo-sign":
             returnValue.todoSign = child.$body === "true";
