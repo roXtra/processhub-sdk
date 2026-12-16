@@ -1,4 +1,5 @@
 /* oxlint-disable typescript/no-non-null-assertion */
+import { createLiteralTypeRegExp } from "./regextools.js";
 import { assert, expect } from "chai";
 import * as DataTools from "./datatools.js";
 import { BpmnProcess } from "../process/bpmn/bpmnprocess.js";
@@ -13,7 +14,23 @@ import { testUserFieldsConfig, testUserFieldsConfigEn } from "../test/testtools.
 describe("sdk", function () {
   describe("data", function () {
     describe("datatools", function () {
+      it("matches literal type options including regex characters", () => {
+        const re = createLiteralTypeRegExp(["a.b", "x|y", "c++"]);
+        for (const value of ["a.b", "x|y", "c++"]) assert.isTrue(re.test(value));
+        for (const value of ["axb", "x", "y", "c"]) assert.isFalse(re.test(value));
+      });
+
+      it("keeps missing placeholder values distinct from zero", () => {
+        const parse = (input: string | undefined) =>
+          DataTools.parseAndInsertStringWithFieldContent(input, {}, {}, {}, "de-DE", testUserFieldsConfig, false, "-", undefined, undefined, { zero: 0 });
+        assert.isUndefined(parse(undefined));
+        assert.equal(parse("role['unknown'].fields. riskMetric['none'] riskMetric['zero'] field['']"), "- - 0 -");
+      });
+
       describe("replaceObjectReferences", function () {
+        it("treats the object name and replacement as literals and skips inherited values", () => {
+          assert.equal(DataTools.replaceObjectReferences("a.b['k'] axb['k'] a.b['toString']", "a.b", { k: "$&" }), "$& axb['k'] ");
+        });
         it("should replace field values with {field['name']} notation", function () {
           const testString = "Hallo {field['existiert']}, wie gehts {field['existiertnicht']}\n{trölölö} {{{moepmoep}}}\nfield['existiertnicht2']\n";
           const resultString = "Hallo {Teststring eingesetzt!}, wie gehts {}\n{trölölö} {{{moepmoep}}}\n\n";

@@ -6,7 +6,7 @@ export type IRoxFileLinkValue = {
   /**
    * @deprecated use mimeTypeIcon
    */
-  roxFileIconUrl: string | undefined;
+  roxFileIconUrl?: string | undefined;
   /**
    * File name of the mime type icon without URL/hostname (eg "docx.svg")
    */

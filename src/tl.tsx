@@ -37,12 +37,12 @@ export function tl(text: string, language: string, moduleName?: ModuleName): str
     const translationsForLanguage = translations[language];
     if (translationsForLanguage) {
       const name = moduleName || "processes";
-      const translationsForModule = translationsForLanguage.translations.find((t) => t.moduleNames.includes(name) && t.strings[text] != null);
+      const translationsForModule = translationsForLanguage.translations.find((t) => t.moduleNames.includes(name) && Object.hasOwn(t.strings, text));
       if (translationsForModule && translationsForModule.strings[text]) {
         return translationsForModule.strings[text];
       }
       const translationsForDefaultModule = translationsForLanguage.translations.find((t) => t.moduleNames.includes("processes"));
-      if (translationsForDefaultModule && translationsForDefaultModule.strings[text]) {
+      if (translationsForDefaultModule && Object.hasOwn(translationsForDefaultModule.strings, text) && translationsForDefaultModule.strings[text]) {
         return translationsForDefaultModule.strings[text];
       }
     }

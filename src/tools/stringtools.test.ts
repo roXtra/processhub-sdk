@@ -10,6 +10,17 @@ chai.use(chaiExclude);
 describe("sdk", function () {
   describe("tools", function () {
     describe("stringtools", function () {
+      it("strips tags with quoted angles and incomplete markup in one pass", () => {
+        expect(StringTools.removeHtmlTags('a<b title="1 > 0">text</b>c<end')).to.equal("atextc");
+        expect(StringTools.removeHtmlTags("a<" + '"'.repeat(50000))).to.equal("a");
+        expect(StringTools.removeHtmlTags('before<b title="missing>end')).to.equal("beforeend");
+      });
+
+      it("handles long invalid mail addresses without rejecting a valid embedded address", () => {
+        expect(StringTools.isValidMailAddress("a".repeat(50000) + "@host")).to.equal(false);
+        expect(StringTools.isValidMailAddress("Name <a.b+test@example.co.uk>")).to.equal(true);
+      });
+
       describe("isValidMailAddress", function () {
         it("soll gültige Mailadressen akzeptieren", function () {
           chai.assert.isTrue(StringTools.isValidMailAddress("tr@processhub-nomail.com"));
@@ -62,6 +73,38 @@ describe("sdk", function () {
       });
 
       describe("Querybuilder", function () {
+        for (const value of ["A && B", "A || B", "A && (B || C)", "O'Brien && Co.", `x '"' y`]) {
+          it(`round-trips the quoted value '${value}' as one rule`, () => {
+            const query = `(field['Title'] == '${value}')`;
+            const group = StringTools.getGroupFromQuery(query);
+            expect(group.rules).to.have.lengthOf(1);
+            expect(group.rules[0]).to.have.property("value", value);
+            expect(StringTools.getQueryFromGroup(group)).to.equal(query);
+          });
+        }
+
+        it("distinguishes real combinators from those in field names, strings and checklist keys", () => {
+          const query = `(field['O'Brien && B'] == 'X || Y' && (field['C'] == ${JSON.stringify({ 'Choice "A" || (B) }': true, "C && D": false })} || auditMetric <> 4))`;
+          const group = StringTools.getGroupFromQuery(query);
+          expect(group.rules).to.have.lengthOf(2);
+          expect(group.rules[1]).to.have.property("combinator", "||");
+          expect(StringTools.getQueryFromGroup(group)).to.equal(query);
+        });
+
+        it("reads deeply nested groups without recursing and keeps the intermediate entries reusable", () => {
+          const depth = 5000;
+          const entries = StringTools.getNestedElements("(".repeat(depth) + "auditMetric >< 2" + ")".repeat(depth));
+          let group = StringTools.parseNestedElementsToGroupConstruct(entries);
+          for (let i = 1; i < depth; i++) group = group.rules[0] as Group;
+          expect(group.rules[0]).to.include({ field: "auditMetric", operator: "><", value: 2 });
+          expect(Object.keys(entries)).to.have.lengthOf(depth);
+        });
+
+        it("handles long unclosed groups and quoted values without returning partial rules", () => {
+          expect(StringTools.getGroupFromQuery("(".repeat(10000) + "field['X'] == 1").rules).to.deep.equal([]);
+          expect(StringTools.getGroupFromQuery("(field['X'] == '" + "A && B ".repeat(10000) + ")").rules).to.deep.equal([]);
+        });
+
         const editTestParameters: { query: string; expectedGroup: Group; guid: string }[] = [
           {
             guid: "300b7a35-5441-48cd-9b62-02e8d5d7c356",

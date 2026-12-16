@@ -97,6 +97,122 @@ describe("sdk", function () {
         freigabe2Xml = await fs.readFile("./src/test/testfiles/freigabe2.bpmn", "utf-8");
       });
 
+      describe("incomplete BPMN models", () => {
+        async function loadProcess(content: string, diagram = "") {
+          const model = new BpmnProcess();
+          await model.loadXml(`<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:di="http://www.omg.org/spec/BPMN/20100524/DI" targetNamespace="test">
+            <process id="Process">${content}</process>${diagram}
+          </definitions>`);
+          return model;
+        }
+
+        it("retains lane assignments across multiple lane sets, including empty sets and lanes", async () => {
+          const model = await loadProcess(`
+            <laneSet id="First"><lane id="One"><flowNodeRef>Start</flowNodeRef></lane></laneSet>
+            <laneSet id="EmptySet"/>
+            <laneSet id="Second"><lane id="Empty"/><lane id="Two"><flowNodeRef>Task</flowNodeRef></lane></laneSet>
+            <startEvent id="Start"/><userTask id="Task"/>`);
+          expect(model.getLanes(false).map((lane) => lane.id)).to.deep.equal(["One", "Empty", "Two"]);
+          expect(model.getLanes(true).map((lane) => lane.id)).to.deep.equal(["One", "Two"]);
+          expect(model.getLaneOfFlowNode("Start")?.id).to.equal("One");
+          expect(model.getLaneOfFlowNode("Task")?.id).to.equal("Two");
+          expect(model.getLaneOfFlowNode("Missing")).to.equal(undefined);
+          expect(model.getProcessLane("Process", "Two")?.id).to.equal("Two");
+          expect(model.getTaskToLaneMap()).to.deep.equal([{ taskId: "Task", laneId: "Two" }]);
+          model.removeTaskObjectFromLanes("Process", model.getExistingTask("Process", "Task"));
+          expect(model.getTaskToLaneMap()).to.deep.equal([]);
+          expect(model.getLanes(false)).to.have.lengthOf(3);
+        });
+
+        it("creates and reuses a lane set on a process without lanes or diagram", async () => {
+          const model = await loadProcess("");
+          expect(model.getSequenceFlowElements()).to.deep.equal([]);
+          model.addLane("Process", "One", "First");
+          model.addLane("Process", "Two", "Second");
+          expect(model.getProcess("Process").laneSets).to.have.lengthOf(1);
+          const reloaded = new BpmnProcess();
+          await reloaded.loadXml(await model.toXmlString());
+          expect(reloaded.getLanes(false).map((lane) => lane.name)).to.deep.equal(["First", "Second"]);
+        });
+
+        it("uses an existing empty lane set", async () => {
+          const model = await loadProcess('<laneSet id="Set"/>');
+          model.addLane("Process", "Lane", "Role");
+          expect(model.getProcess("Process").laneSets?.map((set) => set.id)).to.deep.equal(["Set"]);
+          expect(model.getLane("Lane")?.name).to.equal("Role");
+        });
+
+        it("skips unresolved gateway targets and keeps valid decisions and sequence names", async () => {
+          const model = await loadProcess(`
+            <startEvent id="Start"><outgoing>Initial</outgoing></startEvent>
+            <exclusiveGateway id="Gate"/><exclusiveGateway id="Next"/><userTask id="Task" name="Approve"/>
+            <sequenceFlow id="Initial" sourceRef="Start" targetRef="Gate" name="Review"/>
+            <sequenceFlow id="Broken" sourceRef="Gate" targetRef="Missing"/>
+            <sequenceFlow id="Valid" sourceRef="Gate" targetRef="Task"/>
+            <sequenceFlow id="Branch" sourceRef="Gate" targetRef="Next"/>
+            <sequenceFlow id="Unresolved" sourceRef="Next" targetRef="Missing"/>
+            <sequenceFlow id="NoSource" sourceRef="Unknown" targetRef="Task"/>`);
+          const gateway = model.getAllExclusiveGateways()[0] as Bpmn.IExclusiveGateway;
+          expect(model.getDecisionTasksAfterGateway(gateway, "de-DE").map((task) => task.bpmnTaskId)).to.deep.equal(["Task", "Next"]);
+          expect(model.getNextActivities("Gate").map((activity) => activity.id)).to.deep.equal(["Task", "Next"]);
+          expect(model.getNextActivities("Start")).to.have.lengthOf(1);
+          expect(model.getPreviousSequenceFlowName("Task", "Start")).to.equal("Review");
+          expect(model.getPreviousSequenceFlowName("Missing", "Gate")).to.equal(undefined);
+          expect(model.getSortedTasks("Process").map((task) => task.id)).to.deep.equal(["Task"]);
+        });
+
+        it("visits branches in order, skips cycles and appends disconnected tasks last", async () => {
+          const model = await loadProcess(`
+            <startEvent id="Start"/>
+            <userTask id="Disconnected"/><userTask id="A"/><userTask id="B"/><userTask id="C"/>
+            <sequenceFlow id="First" sourceRef="Start" targetRef="A"/>
+            <sequenceFlow id="Second" sourceRef="Start" targetRef="B"/>
+            <sequenceFlow id="Next" sourceRef="A" targetRef="C"/>
+            <sequenceFlow id="Back" sourceRef="C" targetRef="A"/>`);
+          expect(model.getSortedTasks("Process").map((task) => task.id)).to.deep.equal(["A", "B", "C", "Disconnected"]);
+        });
+
+        it("ignores shapes with unresolved references when looking up and exporting lanes", async () => {
+          const model = await loadProcess(
+            '<laneSet id="Set"><lane id="Lane"/></laneSet><startEvent id="Start"/>',
+            `<di:BPMNDiagram id="Diagram"><di:BPMNPlane id="Plane" bpmnElement="Process">
+              <di:BPMNShape id="Broken" bpmnElement="Missing"/><di:BPMNShape id="Shape" bpmnElement="Lane"/>
+            </di:BPMNPlane></di:BPMNDiagram>`,
+          );
+          expect(model.getProcessDiagram().getShapeFromDiagram("Lane")?.id).to.equal("Shape");
+          expect(await model.toXmlString()).to.include('id="Lane"');
+        });
+      });
+
+      describe("getRoxFileFields", function () {
+        it("returns start and process file fields once without changing the model on repeated reads", async function () {
+          const model = new BpmnProcess();
+          await model.loadXml(`<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" targetNamespace="test">
+            <process id="Process_1"><startEvent id="Start_1" /></process>
+          </definitions>`);
+          const process = model.getProcess("Process_1");
+          const start = model.getStartEvents(process.id)[0];
+          const originalElements = [...process.flowElements];
+          const fileField = (name: string) => ({ name, type: "ProcessHubRoxFile", isRequired: false, config: {} });
+          BpmnProcess.addOrUpdateExtension(
+            start,
+            "processhub-userform",
+            [fileField("Start file"), { name: "Text", type: "ProcessHubTextInput", isRequired: false, config: {} }],
+            "List",
+          );
+          BpmnProcess.addOrUpdateExtension(process, "processhub-userform", [fileField("Process file")], "List");
+
+          const first = model.getRoxFileFields();
+          const second = model.getRoxFileFields();
+          expect(first.map(({ bpmnTaskId, isStartEvent, fieldDefinition }) => [bpmnTaskId, isStartEvent, fieldDefinition.name])).to.deep.equal([
+            ["Start_1", true, "Start file"],
+            ["Process_1", false, "Process file"],
+          ]);
+          expect(second).to.deep.equal(first);
+          expect(process.flowElements).to.deep.equal(originalElements);
+        });
+      });
+
       describe("getNextActivities", function () {
         let bpmnProcess: BpmnProcess;
 
@@ -183,10 +299,10 @@ describe("sdk", function () {
           const bpmnProcess = await createTestBpmnProcess();
 
           assert(bpmnProcess.processId() !== "");
-          assert(bpmnProcess.processId() != null);
+          assert.exists(bpmnProcess.processId());
           assert(bpmnProcess.definitionId() !== "");
-          assert(bpmnProcess.definitionId() != null);
-          assert(bpmnProcess != null);
+          assert.exists(bpmnProcess.definitionId());
+          assert.exists(bpmnProcess);
         });
 
         it("soll alle Prozesse aus dem BPMN Prozess zurückgeben", async function () {
@@ -200,9 +316,9 @@ describe("sdk", function () {
         it("soll id von BPMN zurückgeben", async function () {
           const bpmnProcess = await createTestBpmnProcess();
           assert(bpmnProcess.processId() !== "");
-          assert(bpmnProcess.processId() != null);
+          assert.exists(bpmnProcess.processId());
           assert(bpmnProcess.definitionId() !== "");
-          assert(bpmnProcess.definitionId() != null);
+          assert.exists(bpmnProcess.definitionId());
           assert(bpmnProcess.processId().includes("_"));
           assert(bpmnProcess.definitionId().includes("_"));
         });
@@ -216,7 +332,7 @@ describe("sdk", function () {
 
           const process: Bpmn.IProcess = bpmnProcess.getProcess(processes[0].id);
 
-          assert(process.id != null);
+          assert.exists(process.id);
           assert(process.id === processes[0].id);
         });
 
@@ -229,7 +345,7 @@ describe("sdk", function () {
 
           const process: Bpmn.IProcess = bpmnProcess.getProcess(processes[0].id);
 
-          assert(process.id != null);
+          assert.exists(process.id);
           assert(process.id === processes[0].id);
 
           // Wie test zuvor bis hier her
@@ -285,7 +401,7 @@ describe("sdk", function () {
 
           bpmnProcess.removeTaskObjectFromLanes(process.id, testTaskObject);
 
-          assert(testLane!.flowNodeRef.length === 2);
+          expect(testLane!.flowNodeRef).to.have.lengthOf(2);
           bpmnProcess.removeTaskObjectFromLanes(process.id, bpmnProcess.getStartEvents(process.id)[0]);
           expect(testLane!.flowNodeRef.length).to.equal(1);
         });
@@ -312,7 +428,7 @@ describe("sdk", function () {
             testTaskObject = bpmnProcess.getExistingTask(process.id, testTaskId) as Bpmn.IUserTask;
             assert(testTaskObject.name === rowDetails[1].task);
             assert(testTaskObject.id === testTaskId);
-            assert(testTaskObject.$type === "bpmn:UserTask");
+            assert.strictEqual(testTaskObject.$type, "bpmn:UserTask");
           });
 
           it("soll Text einfügen und lesen - Description", function () {
@@ -418,7 +534,7 @@ describe("sdk", function () {
 
             assert(testTaskObject1.name === testTaskName1);
             assert(testTaskObject1.id === testTaskId1);
-            assert(testTaskObject1.$type === "bpmn:UserTask");
+            assert.strictEqual(testTaskObject1.$type, "bpmn:UserTask");
 
             const testTaskName2 = "Test Aufgabe B";
             const testTaskId2: string = rowDetails[2].taskId;
@@ -428,7 +544,7 @@ describe("sdk", function () {
 
             assert(testTaskObject2.name === testTaskName2);
             assert(testTaskObject2.id === testTaskId2);
-            assert(testTaskObject2.$type === "bpmn:UserTask");
+            assert.strictEqual(testTaskObject2.$type, "bpmn:UserTask");
 
             const testTaskName3 = "Test Aufgabe C";
             const testTaskId3: string = rowDetails[2].taskId;
@@ -438,7 +554,7 @@ describe("sdk", function () {
 
             assert(testTaskObject3.name === testTaskName3, testTaskObject3.name! + " === " + testTaskName3);
             assert(testTaskObject3.id === testTaskId3, testTaskObject3.id + " === " + testTaskId3);
-            assert(testTaskObject3.$type === "bpmn:UserTask", testTaskObject3.$type + " === " + "bpmn:UserTask");
+            assert.strictEqual(testTaskObject3.$type, "bpmn:UserTask");
 
             const tasks = bpmnProcess.getSortedTasks(bpmnProcess.processId());
             assert(tasks.length === 2);
@@ -604,14 +720,14 @@ describe("sdk", function () {
 
           assert.isTrue(rowDetails.length === 4, "error in addTaskBetween method");
           assert.isTrue(rowDetails[2].task === testTaskName, "wrong testtaskname");
-          assert.isTrue(rowDetails[2].taskId != null, "taskId is not set after method");
+          assert.exists(rowDetails[2].taskId, "taskId is not set after method");
 
           const newLane = bpmnProcess.getLaneOfFlowNode(rowDetails[rowNumber].taskId);
           assert.isTrue(newLane?.id === rowDetails[2].laneId);
           assert.isTrue(newLane?.id === rowDetails[2 - 1].laneId);
 
           const taskObj = bpmnProcess.getExistingTask(bpmnProcess.processId(), rowDetails[2].taskId);
-          assert.isTrue(taskObj != null);
+          assert.exists(taskObj);
           bpmnProcess.changeTaskName(rowDetails[2].taskId, "TEST 123 a");
           assert.isTrue(taskObj.name === "TEST 123 a", "wrong testtaskname");
         });

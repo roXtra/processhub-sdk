@@ -130,7 +130,7 @@ export interface IServiceTaskEnvironment {
   bpmnTaskId: string;
   bpmnTaskName: string;
   /**
-   * @deprecated user instanceDetails.fieldContents
+   * @deprecated Use instanceDetails.extras.fieldContents.
    */
   fieldContents: IFieldContentMap;
   instanceDetails: IInstanceDetails;
@@ -147,6 +147,12 @@ export interface IServiceTaskEnvironment {
   fileStore: IFileStore;
   serverConfig: IConfig;
   getVM: () => IServiceTaskVM;
+}
+
+/** Expose the instance's field map to legacy services without marking unloaded fields as loaded. */
+export function createServiceTaskEnvironment(data: Omit<IServiceTaskEnvironment, "fieldContents">): IServiceTaskEnvironment {
+  const legacyFields = { fieldContents: data.instanceDetails.extras.fieldContents ?? {} };
+  return { ...data, ...legacyFields };
 }
 
 export async function getFields(environment: IServiceTaskEnvironment): Promise<IServiceActionConfigField[]> {
