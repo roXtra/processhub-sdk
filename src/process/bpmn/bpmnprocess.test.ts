@@ -5,6 +5,7 @@ import { assert, expect } from "chai";
 import { Bpmn } from "modeler/bpmn/bpmn";
 import { isId } from "../../tools/guid.js";
 import { BpmnProcess } from "./bpmnprocess.js";
+import { getProcessRoles } from "../processrights.js";
 import { ILoadTemplateReply } from "../legacyapi.js";
 import { createBpmnTemplate, bpmnModdleInstance } from "./bpmnmoddlehelper.js";
 import { IRowDetails } from "../phclient.js";
@@ -122,6 +123,36 @@ describe("sdk", function () {
           model.removeTaskObjectFromLanes("Process", model.getExistingTask("Process", "Task"));
           expect(model.getTaskToLaneMap()).to.deep.equal([]);
           expect(model.getLanes(false)).to.have.lengthOf(3);
+        });
+
+        it("keeps the original start role when lane sets reference the same start event", async () => {
+          const model = await loadProcess(`
+            <laneSet id="First"><lane id="Purchasing"><flowNodeRef>Start</flowNodeRef></lane></laneSet>
+            <laneSet id="Second">
+              <lane id="Management"><flowNodeRef>Start</flowNodeRef></lane>
+              <lane id="Other"><flowNodeRef>Start</flowNodeRef></lane>
+            </laneSet>
+            <startEvent id="Start"/>`);
+
+          expect(model.getStartButtonMap().Start.laneId).to.equal("Management");
+          expect(model.getStartLaneIds()).to.deep.equal(["Management"]);
+          const roles = getProcessRoles(undefined, model, "owner");
+          expect(roles.Management.isStartingRole).to.equal(true);
+          expect(roles.Purchasing.isStartingRole).to.equal(undefined);
+          expect(roles.Other.isStartingRole).to.equal(undefined);
+        });
+
+        it("keeps the original task assignment and includes tasks unique to later lane sets", async () => {
+          const model = await loadProcess(`
+            <laneSet id="First"><lane id="One"><flowNodeRef>Shared</flowNodeRef></lane></laneSet>
+            <laneSet id="Second"><lane id="Two"><flowNodeRef>Shared</flowNodeRef><flowNodeRef>Additional</flowNodeRef></lane></laneSet>
+            <userTask id="Shared"/><sendTask id="Additional"/>`);
+
+          expect(model.getTaskToLaneMap()).to.deep.equal([
+            { taskId: "Shared", laneId: "One" },
+            { taskId: "Additional", laneId: "Two" },
+          ]);
+          expect(model.getLaneOfFlowNode("Shared")?.id).to.equal("Two");
         });
 
         it("creates and reuses a lane set on a process without lanes or diagram", async () => {

@@ -18,7 +18,7 @@ import { getLastArrayEntry } from "../../tools/array.js";
 import { IInstanceDetails } from "../../instance/instanceinterfaces.js";
 import { IRoxFileFieldConfig } from "../../data/fields/roxfilefield.js";
 import { Bpmn } from "./index.js";
-import { findTask, getFlowElements, getFlowTarget, getLaneNodes, getLanesForProcess } from "./bpmnlookup.js";
+import { findTask, getFlowElements, getFlowTarget, getLaneNodes, getLaneSetsForProcess, getLanesForProcess, getLanesInLookupOrder } from "./bpmnlookup.js";
 
 function linkFlow(node: Bpmn.IFlowNode | undefined, direction: "incoming" | "outgoing", flow: Bpmn.ISequenceFlow): void {
   if (!node) return;
@@ -532,11 +532,21 @@ export class BpmnProcess {
   }
 
   public getTaskToLaneMap(): ITaskToLaneMapEntry[] {
-    return this.getProcessLanes(this.processId()).flatMap((lane) =>
-      getLaneNodes(lane)
-        .filter((node) => node.$type === "bpmn:UserTask" || node.$type === "bpmn:SendTask" || node.$type === "bpmn:ExclusiveGateway")
-        .map((node) => ({ taskId: node.id, laneId: lane.id })),
-    );
+    // The engine historically assigned tasks from the first lane set. Later sets can fill gaps.
+    const firstSetByTask = new Map<string, Bpmn.ILane[]>();
+    const assignments: ITaskToLaneMapEntry[] = [];
+    for (const lanes of getLaneSetsForProcess(this.getProcess(this.processId()))) {
+      for (const lane of lanes) {
+        for (const node of getLaneNodes(lane)) {
+          if (node.$type !== "bpmn:UserTask" && node.$type !== "bpmn:SendTask" && node.$type !== "bpmn:ExclusiveGateway") continue;
+          const firstSet = firstSetByTask.get(node.id);
+          if (firstSet && firstSet !== lanes) continue;
+          firstSetByTask.set(node.id, lanes);
+          assignments.push({ taskId: node.id, laneId: lane.id });
+        }
+      }
+    }
+    return assignments;
   }
 
   public getProcessLane(processId: string, laneId: string): Bpmn.ILane | undefined {
@@ -981,13 +991,22 @@ export class BpmnProcess {
    * @return {Bpmn.ILane[]} the lanes of the process - if onlyLanesWithTasks is true, only the lanes containing a task are returned
    */
   public getLanes(onlyLanesWithTasks: boolean): Bpmn.ILane[] {
-    const processes = this.getProcesses() as Bpmn.IProcess[];
-    const lanes = processes.flatMap(getLanesForProcess);
+    const lanes = getLanesInLookupOrder(this.getLaneSets());
     return onlyLanesWithTasks ? lanes.filter((lane) => getLaneNodes(lane).length > 0) : lanes;
   }
 
+  private getLaneSets(): Bpmn.ILane[][] {
+    const processes = this.getProcesses() as Bpmn.IProcess[];
+    return processes.flatMap(getLaneSetsForProcess);
+  }
+
   public getLaneOfFlowNode(flowNodeId: string): Bpmn.ILane | undefined {
-    return this.getLanes(false).find((lane) => getLaneNodes(lane).some((node) => node.id === flowNodeId));
+    // Start permissions use the first matching lane within the last matching set.
+    for (const lanes of this.getLaneSets().reverse()) {
+      const match = lanes.find((lane) => getLaneNodes(lane).some((node) => node.id === flowNodeId));
+      if (match) return match;
+    }
+    return undefined;
   }
 
   /**

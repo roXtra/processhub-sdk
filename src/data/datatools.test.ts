@@ -20,6 +20,27 @@ describe("sdk", function () {
         for (const value of ["axb", "x", "y", "c"]) assert.isFalse(re.test(value));
       });
 
+      it("keeps the original owner for identically named roles across lane sets", async () => {
+        const model = new BpmnProcess();
+        await model.loadXml(`<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" targetNamespace="test">
+          <process id="Process">
+            <laneSet id="First"><lane id="A" name="Owner"/><lane id="B" name="Reviewer"/></laneSet>
+            <laneSet id="Second"><lane id="C" name="Owner"/><lane id="D" name="Owner"/></laneSet>
+          </process>
+        </definitions>`);
+        const owners = {
+          A: [{ memberId: "1", displayName: "Alice" }],
+          B: [{ memberId: "2", displayName: "Bob" }],
+          C: [{ memberId: "3", displayName: "Clara" }],
+          D: [{ memberId: "4", displayName: "Daniel" }],
+        };
+        const input = "role['Owner'] / role['Reviewer']";
+        expect(DataTools.parseAndInsertStringWithFieldContent(input, {}, model, owners, "de-DE", testUserFieldsConfig)).to.equal("Clara / Bob");
+        const roles = getProcessRoles(undefined, model, "owner");
+        expect(DataTools.parseAndInsertStringWithFieldContent(input, {}, roles, owners, "de-DE", testUserFieldsConfig)).to.equal("Clara / Bob");
+        expect(model.getLane("A")?.name).to.equal("Owner");
+      });
+
       it("keeps missing placeholder values distinct from zero", () => {
         const parse = (input: string | undefined) =>
           DataTools.parseAndInsertStringWithFieldContent(input, {}, {}, {}, "de-DE", testUserFieldsConfig, false, "-", undefined, undefined, { zero: 0 });
