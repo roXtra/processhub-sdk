@@ -116,6 +116,8 @@ export class NestedElements {
   [key: string]: INestedElement;
 }
 
+const bracketedOperands = ["field", "role", "riskMetric"];
+
 // Legacy queries can contain unescaped apostrophes. A closing parenthesis inside
 // the value is only a boundary if the expression ends or a new operand follows.
 function endsTextValue(query: string, index: number, entries?: NestedElements): boolean {
@@ -135,7 +137,7 @@ function endsTextValue(query: string, index: number, entries?: NestedElements): 
   let end = next;
   while (end < query.length && /\w/.test(query[end])) end++;
   const operand = query.slice(next, end);
-  if (operand === "field" || operand === "role" || operand === "riskMetric") return query.startsWith("['", end);
+  if (bracketedOperands.includes(operand)) return query.startsWith("['", end);
   if (operand === "auditMetric") return /\s/.test(query[end]);
   // readGroup sees an already parsed child as its ID instead of a parenthesized expression.
   return entries !== undefined && Object.hasOwn(entries, operand);
@@ -284,7 +286,7 @@ export function parseRule(rule: string): Rule {
   const text = source.startsWith("(") && source.endsWith(")") ? source.slice(1, -1).trim() : source;
   let prefix = "auditMetric";
   if (!text.startsWith(prefix)) {
-    if (!/^(?:field|role|riskMetric)\['/.test(text)) return new Rule();
+    if (!bracketedOperands.some((name) => text.startsWith(name + "['"))) return new Rule();
     const end = text.indexOf("']");
     if (end === -1) return new Rule();
     prefix = text.slice(0, end + 2);
@@ -298,15 +300,12 @@ export function parseRule(rule: string): Rule {
   const value = text.slice(prefix.length + separator.length);
   if (value.startsWith("'") && value.endsWith("'")) {
     result.value = value.slice(1, -1);
-  } else if (value.startsWith('"') && value.endsWith('"')) {
+  } else if (value.startsWith("{") || (value.startsWith('"') && value.endsWith('"'))) {
     const decoded: unknown = JSON.parse(value);
-    if (typeof decoded === "string") result.value = decoded;
-  } else if (value.startsWith("{")) {
-    const checklist: unknown = JSON.parse(value);
-    if (!isBooleanMap(checklist)) {
+    if (typeof decoded !== "string" && !isBooleanMap(decoded)) {
       throw new SyntaxError("Expected a checklist object with boolean values.");
     }
-    result.value = checklist;
+    result.value = decoded;
   } else if (value !== "undefined" && !Number.isNaN(Number(value))) {
     result.value = Number(value);
   }

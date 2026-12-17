@@ -982,9 +982,11 @@ export class BpmnProcess {
    */
   public getLane(laneId: string): Bpmn.ILane | undefined {
     // A lane hidden by a later role with the same name is still addressable by ID.
-    return this.getLaneSets()
-      .flat()
-      .find((lane) => lane.id === laneId);
+    for (const lanes of this.getLaneSets()) {
+      const match = lanes.find((lane) => lane.id === laneId);
+      if (match) return match;
+    }
+    return undefined;
   }
 
   /**
@@ -1004,8 +1006,10 @@ export class BpmnProcess {
 
   public getLaneOfFlowNode(flowNodeId: string): Bpmn.ILane | undefined {
     // Only the last populated lane set can grant start permissions. Other nodes may fall back to earlier sets.
-    for (const [index, lanes] of this.getLaneSets().reverse().entries()) {
-      const match = lanes.find((lane) => getLaneNodes(lane).some((node) => node.id === flowNodeId && (index === 0 || node.$type !== "bpmn:StartEvent")));
+    const sets = this.getLaneSets();
+    for (let i = sets.length - 1; i >= 0; i--) {
+      const allowStart = i === sets.length - 1;
+      const match = sets[i].find((lane) => getLaneNodes(lane).some((node) => node.id === flowNodeId && (allowStart || node.$type !== "bpmn:StartEvent")));
       if (match) return match;
     }
     return undefined;

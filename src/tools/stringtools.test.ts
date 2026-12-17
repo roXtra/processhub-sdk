@@ -90,9 +90,9 @@ describe("sdk", function () {
             expect(group.rules).to.have.lengthOf(2);
             expect((group.rules[0] as Group).rules[0]).to.have.property("value", value);
             expect(group.rules[1]).to.have.property("combinator", "||");
-            const saved = StringTools.getQueryFromGroup(group);
-            expect(saved).to.equal(`((field['Team'] == ${JSON.stringify(value)}) && (field['Site'] == 'West' || auditMetric > 0))`);
-            expect(StringTools.getQueryFromGroup(StringTools.getGroupFromQuery(saved ?? ""))).to.equal(saved);
+            const expected = `((field['Team'] == ${JSON.stringify(value)}) && (field['Site'] == 'West' || auditMetric > 0))`;
+            expect(StringTools.getQueryFromGroup(group)).to.equal(expected);
+            expect(StringTools.getQueryFromGroup(StringTools.getGroupFromQuery(expected))).to.equal(expected);
           });
         }
 

@@ -79,7 +79,11 @@ export function replaceObjectReferences(input: string, objectName: string, value
   return result + input.slice(start);
 }
 
-function instanceValueToString(value: unknown, fallback: string): string {
+function instanceValueToString(instance: IInstanceDetails, key: string, fallback: string): string {
+  if (key === "instanceId") return instance.instanceId.toLowerCase();
+  if (!Object.hasOwn(instance, key)) return fallback;
+
+  const value: unknown = Reflect.get(instance, key);
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean" || value instanceof Date) return String(value);
   // Instance ID lists used to be rendered by String(array), including "" for an empty list.
   if (Array.isArray(value) && value.every((item: unknown) => typeof item === "string")) return value.join(",");
@@ -154,10 +158,8 @@ export function parseAndInsertStringWithFieldContent(
     const instanceRegex = /instance\['([^'\]]*)'\]/;
     match = instanceRegex.exec(result);
     while (match) {
-      const placeholder = match[0];
-      const key = match[1];
-      const value: unknown = key === "instanceId" ? instance.instanceId.toLowerCase() : Object.hasOwn(instance, key) ? Reflect.get(instance, key) : undefined;
-      result = replaceAll(result, placeholder, instanceValueToString(value, defaultValue), isQuery);
+      const [placeholder, key] = match;
+      result = replaceAll(result, placeholder, instanceValueToString(instance, key, defaultValue), isQuery);
       match = instanceRegex.exec(result);
     }
   }
