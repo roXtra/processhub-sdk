@@ -73,7 +73,36 @@ describe("sdk", function () {
       });
 
       describe("Querybuilder", function () {
-        for (const value of ["A && B", "A || B", "A && (B || C)", "O'Brien && Co.", `x '"' y`]) {
+        for (const value of [
+          "Team' ) West",
+          "Team' && West",
+          "Team' || West",
+          "Team' && (West)",
+          "Team' ) || (North)",
+          "Team' && auditMetrics",
+          "Team' ) West && Office",
+          "O'Brien && Co.",
+          `x '"' y`,
+        ]) {
+          it(`keeps apostrophes inside legacy text and round-trips the value '${value}'`, () => {
+            const query = `((field['Team'] == '${value}') && (field['Site'] == 'West' || auditMetric > 0))`;
+            const group = StringTools.getGroupFromQuery(query);
+            expect(group.rules).to.have.lengthOf(2);
+            expect((group.rules[0] as Group).rules[0]).to.have.property("value", value);
+            expect(group.rules[1]).to.have.property("combinator", "||");
+            const saved = StringTools.getQueryFromGroup(group);
+            expect(saved).to.equal(`((field['Team'] == ${JSON.stringify(value)}) && (field['Site'] == 'West' || auditMetric > 0))`);
+            expect(StringTools.getQueryFromGroup(StringTools.getGroupFromQuery(saved ?? ""))).to.equal(saved);
+          });
+        }
+
+        it("reads a text value with a closing parenthesis after an apostrophe as one rule", () => {
+          const group = StringTools.getGroupFromQuery("(field['Team'] == 'Team' ) West')");
+          expect(group.rules).to.have.lengthOf(1);
+          expect(group.rules[0]).to.have.property("value", "Team' ) West");
+        });
+
+        for (const value of ["A && B", "A || B", "A && (B || C)"]) {
           it(`round-trips the quoted value '${value}' as one rule`, () => {
             const query = `(field['Title'] == '${value}')`;
             const group = StringTools.getGroupFromQuery(query);

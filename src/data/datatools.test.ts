@@ -324,6 +324,25 @@ describe("sdk", function () {
           assert.equal(res, resultString);
         });
 
+        it("preserves lists of instance IDs, including empty lists, and still escapes query values", () => {
+          const instance = {
+            instanceId: "ABC",
+            workspaceId: "1",
+            processId: createId(),
+            title: "Test",
+            takenStartEvent: "",
+            reachedEndEvents: [],
+            runningSubProcesses: ["A", "B"],
+            subInstanceIds: ["C", "D'E"],
+            extras: {},
+          };
+          const render = (text: string, isQuery = false) =>
+            DataTools.parseAndInsertStringWithFieldContent(text, {}, {}, {}, "de-DE", testUserFieldsConfig, isQuery, "-", undefined, instance);
+          expect(render("instance['runningSubProcesses']|instance['subInstanceIds']|instance['reachedEndEvents']|instance['missing']")).to.equal("A,B|C,D'E||-");
+          expect(render("instance['subInstanceIds']", true)).to.equal("C,D\\'E");
+          expect(render("instance['extras']|instance['constructor']")).to.equal("-|-");
+        });
+
         it("should replace instance values", function () {
           const testString = "Id: 'instance['instanceId']', Titel: 'instance['title']'";
           const resultString = "Id: 'e8b278368b1002d7', Titel: 'test instance'";

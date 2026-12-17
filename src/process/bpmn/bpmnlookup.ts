@@ -31,8 +31,8 @@ export function getLanesForProcess(process: Bpmn.IProcess): Bpmn.ILane[] {
   return getLaneSetsForProcess(process).flat();
 }
 
-// ProcessHub and services resolve role names with getLanes(false).find(...).
-// Keep the last matching set first for each name, but retain every lane for ID lookups.
+// Gateways build a role map by name. Expose a name only from its last lane set
+// so that the order of role owners cannot make an earlier set win.
 export function getLanesInLookupOrder(sets: Bpmn.ILane[][]): Bpmn.ILane[] {
   if (sets.length < 2) return sets.flat();
 
@@ -44,14 +44,12 @@ export function getLanesInLookupOrder(sets: Bpmn.ILane[][]): Bpmn.ILane[] {
   }
 
   const result: Bpmn.ILane[] = [];
-  const shadowed: Bpmn.ILane[] = [];
   for (const lanes of sets) {
     for (const lane of lanes) {
-      if (lane.name && lastSetByName.get(lane.name) !== lanes) shadowed.push(lane);
-      else result.push(lane);
+      if (!lane.name || lastSetByName.get(lane.name) === lanes) result.push(lane);
     }
   }
-  return result.concat(shadowed);
+  return result;
 }
 
 export function getLaneNodes(lane: Partial<Bpmn.ILane>): Bpmn.IFlowNode[] {

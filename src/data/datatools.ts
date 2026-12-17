@@ -79,6 +79,13 @@ export function replaceObjectReferences(input: string, objectName: string, value
   return result + input.slice(start);
 }
 
+function instanceValueToString(value: unknown, fallback: string): string {
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean" || value instanceof Date) return String(value);
+  // Instance ID lists used to be rendered by String(array), including "" for an empty list.
+  if (Array.isArray(value) && value.every((item: unknown) => typeof item === "string")) return value.join(",");
+  return fallback;
+}
+
 function findRoleOwners(processOrRoles: BpmnProcess | IProcessRoles, roleOwners: IRoleOwnerMap, roleName: string) {
   const laneId =
     processOrRoles instanceof BpmnProcess
@@ -150,8 +157,7 @@ export function parseAndInsertStringWithFieldContent(
       const placeholder = match[0];
       const key = match[1];
       const value: unknown = key === "instanceId" ? instance.instanceId.toLowerCase() : Object.hasOwn(instance, key) ? Reflect.get(instance, key) : undefined;
-      const displayValue = typeof value === "string" || typeof value === "number" || typeof value === "boolean" || value instanceof Date ? String(value) : defaultValue;
-      result = replaceAll(result, placeholder, displayValue, isQuery);
+      result = replaceAll(result, placeholder, instanceValueToString(value, defaultValue), isQuery);
       match = instanceRegex.exec(result);
     }
   }

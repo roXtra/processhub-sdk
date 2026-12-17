@@ -115,7 +115,7 @@ describe("sdk", function () {
             <startEvent id="Start"/><userTask id="Task"/>`);
           expect(model.getLanes(false).map((lane) => lane.id)).to.deep.equal(["One", "Empty", "Two"]);
           expect(model.getLanes(true).map((lane) => lane.id)).to.deep.equal(["One", "Two"]);
-          expect(model.getLaneOfFlowNode("Start")?.id).to.equal("One");
+          expect(model.getLane("One")?.flowNodeRef[0].id).to.equal("Start");
           expect(model.getLaneOfFlowNode("Task")?.id).to.equal("Two");
           expect(model.getLaneOfFlowNode("Missing")).to.equal(undefined);
           expect(model.getProcessLane("Process", "Two")?.id).to.equal("Two");
@@ -123,6 +123,43 @@ describe("sdk", function () {
           model.removeTaskObjectFromLanes("Process", model.getExistingTask("Process", "Task"));
           expect(model.getTaskToLaneMap()).to.deep.equal([]);
           expect(model.getLanes(false)).to.have.lengthOf(3);
+        });
+
+        it("does not grant start permissions from an earlier lane set when the last one has no matching start", async () => {
+          const model = await loadProcess(`
+            <laneSet id="First"><lane id="Purchasing"><flowNodeRef>Start</flowNodeRef><flowNodeRef>Review</flowNodeRef></lane></laneSet>
+            <laneSet id="Last"><lane id="Management"><flowNodeRef>Approve</flowNodeRef></lane></laneSet>
+            <startEvent id="Start"/><userTask id="Review"/><userTask id="Approve"/>`);
+
+          const roles = getProcessRoles({ Purchasing: { potentialRoleOwners: [{ memberId: "alice" }], isStartingRole: true } }, model, "bob");
+          expect(roles.Purchasing.isStartingRole).to.equal(undefined);
+          expect(model.getStartButtonMap()).to.deep.equal({});
+          expect(model.getStartLaneIds()).to.deep.equal([]);
+          expect(model.getLaneOfFlowNode("Start")).to.equal(undefined);
+          expect(model.getLaneOfFlowNode("Review")?.id).to.equal("Purchasing");
+        });
+
+        it("ignores an empty trailing lane set when resolving the start role", async () => {
+          const model = await loadProcess(`
+            <laneSet id="First"><lane id="Owner"><flowNodeRef>Start</flowNodeRef></lane></laneSet>
+            <laneSet id="Empty"/><startEvent id="Start"/>`);
+          expect(model.getStartButtonMap().Start.laneId).to.equal("Owner");
+          expect(getProcessRoles(undefined, model, "owner").Owner.isStartingRole).to.equal(true);
+        });
+
+        it("exposes only the winning lane for a gateway role name while keeping ID and task lookups intact", async () => {
+          const model = await loadProcess(`
+            <laneSet id="First"><lane id="Old" name="Owner"><flowNodeRef>Task</flowNodeRef></lane><lane id="Reader" name="Reviewer"/></laneSet>
+            <laneSet id="Last"><lane id="Current" name="Owner"><flowNodeRef>Start</flowNodeRef></lane></laneSet>
+            <startEvent id="Start"/><userTask id="Task"/>`);
+          const lanes = model.getLanes(false);
+          expect(lanes.map((lane) => lane.id)).to.deep.equal(["Reader", "Current"]);
+          expect(model.getLane("Old")?.name).to.equal("Owner");
+          expect(model.getLaneOfFlowNode("Task")?.id).to.equal("Old");
+          expect(model.getTaskToLaneMap()).to.deep.equal([{ taskId: "Task", laneId: "Old" }]);
+          const roles = getProcessRoles(undefined, model, "owner");
+          expect(roles.Current.isStartingRole).to.equal(true);
+          expect(roles).not.to.have.property("Old");
         });
 
         it("keeps the original start role when lane sets reference the same start event", async () => {

@@ -92,7 +92,8 @@ export function getQueryFromRule(rule: Rule): string {
       value = rule.value;
       break;
     case "string":
-      value = `'${rule.value}'`;
+      // Keep ordinary values in the existing format. JSON quoting also works in gateway expressions.
+      value = rule.value.includes("'") ? JSON.stringify(rule.value) : `'${rule.value}'`;
       break;
     case "object":
       value = JSON.stringify(rule.value);
@@ -115,22 +116,39 @@ export class NestedElements {
   [key: string]: INestedElement;
 }
 
-// The query builder stores apostrophes inside text verbatim. Look for a rule
-// boundary before treating an apostrophe as the closing quote.
-function endsTextValue(query: string, index: number): boolean {
+// Legacy queries can contain unescaped apostrophes. A closing parenthesis inside
+// the value is only a boundary if the expression ends or a new operand follows.
+function endsTextValue(query: string, index: number, entries?: NestedElements): boolean {
   let next = index + 1;
-  while (next < query.length && /\s/.test(query[next])) next++;
-  return next === query.length || query[next] === ")" || query.startsWith("&&", next) || query.startsWith("||", next);
+  while (next < query.length && (query[next] === ")" || /\s/.test(query[next]))) next++;
+  if (next === query.length) return true;
+  if (!query.startsWith("&&", next) && !query.startsWith("||", next)) return false;
+
+  next += 2;
+  let inGroup = false;
+  while (next < query.length && (query[next] === "(" || /\s/.test(query[next]))) {
+    if (query[next] === "(") inGroup = true;
+    next++;
+  }
+  if (inGroup && query[next] === ")") return true; // Empty group.
+
+  let end = next;
+  while (end < query.length && /\w/.test(query[end])) end++;
+  const operand = query.slice(next, end);
+  if (operand === "field" || operand === "role" || operand === "riskMetric") return query.startsWith("['", end);
+  if (operand === "auditMetric") return /\s/.test(query[end]);
+  // readGroup sees an already parsed child as its ID instead of a parenthesized expression.
+  return entries !== undefined && Object.hasOwn(entries, operand);
 }
 
 // Delimiters in quoted field names, text or JSON checklist keys are data.
-function* queryDelimiters(query: string) {
+function* queryDelimiters(query: string, entries?: NestedElements) {
   let quote: string | undefined;
   for (let i = 0; i < query.length; i++) {
     const char = query[i];
     if (quote) {
       if (quote === '"' && char === "\\") i++;
-      else if (char === quote && (quote === '"' || endsTextValue(query, i))) quote = undefined;
+      else if (char === quote && (quote === '"' || endsTextValue(query, i, entries))) quote = undefined;
     } else if (query.startsWith("['", i)) {
       const end = query.indexOf("']", i + 2);
       if (end === -1) return;
@@ -227,7 +245,7 @@ function readGroup(entries: NestedElements, rootId: string): Group {
     };
 
     let start = 0;
-    for (const { index, delimiter } of queryDelimiters(entry.query)) {
+    for (const { index, delimiter } of queryDelimiters(entry.query, entries)) {
       if (delimiter === "&&" || delimiter === "||") {
         group.combinator = delimiter;
         addPart(entry.query.slice(start, index).trim());
@@ -280,6 +298,9 @@ export function parseRule(rule: string): Rule {
   const value = text.slice(prefix.length + separator.length);
   if (value.startsWith("'") && value.endsWith("'")) {
     result.value = value.slice(1, -1);
+  } else if (value.startsWith('"') && value.endsWith('"')) {
+    const decoded: unknown = JSON.parse(value);
+    if (typeof decoded === "string") result.value = decoded;
   } else if (value.startsWith("{")) {
     const checklist: unknown = JSON.parse(value);
     if (!isBooleanMap(checklist)) {

@@ -981,12 +981,14 @@ export class BpmnProcess {
    * @return {Bpmn.ILane} the lane or undefined, if not found
    */
   public getLane(laneId: string): Bpmn.ILane | undefined {
-    const lanes: Bpmn.ILane[] = this.getLanes(false);
-    return lanes.find((l) => l.id === laneId);
+    // A lane hidden by a later role with the same name is still addressable by ID.
+    return this.getLaneSets()
+      .flat()
+      .find((lane) => lane.id === laneId);
   }
 
   /**
-   * Gets the lanes of the process
+   * Gets the process lanes for role lookup. A later lane set takes precedence for duplicate names.
    * @param onlyLanesWithTasks if true, only lanes containing a task are returned
    * @return {Bpmn.ILane[]} the lanes of the process - if onlyLanesWithTasks is true, only the lanes containing a task are returned
    */
@@ -997,13 +999,13 @@ export class BpmnProcess {
 
   private getLaneSets(): Bpmn.ILane[][] {
     const processes = this.getProcesses() as Bpmn.IProcess[];
-    return processes.flatMap(getLaneSetsForProcess);
+    return processes.flatMap(getLaneSetsForProcess).filter((lanes) => lanes.length > 0);
   }
 
   public getLaneOfFlowNode(flowNodeId: string): Bpmn.ILane | undefined {
-    // Start permissions use the first matching lane within the last matching set.
-    for (const lanes of this.getLaneSets().reverse()) {
-      const match = lanes.find((lane) => getLaneNodes(lane).some((node) => node.id === flowNodeId));
+    // Only the last populated lane set can grant start permissions. Other nodes may fall back to earlier sets.
+    for (const [index, lanes] of this.getLaneSets().reverse().entries()) {
+      const match = lanes.find((lane) => getLaneNodes(lane).some((node) => node.id === flowNodeId && (index === 0 || node.$type !== "bpmn:StartEvent")));
       if (match) return match;
     }
     return undefined;
