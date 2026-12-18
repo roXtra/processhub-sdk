@@ -1,4 +1,5 @@
 /* oxlint-disable typescript/no-non-null-assertion */
+import { createLiteralTypeRegExp } from "./regextools.js";
 import { assert, expect } from "chai";
 import * as DataTools from "./datatools.js";
 import { BpmnProcess } from "../process/bpmn/bpmnprocess.js";
@@ -13,7 +14,44 @@ import { testUserFieldsConfig, testUserFieldsConfigEn } from "../test/testtools.
 describe("sdk", function () {
   describe("data", function () {
     describe("datatools", function () {
+      it("matches literal type options including regex characters", () => {
+        const re = createLiteralTypeRegExp(["a.b", "x|y", "c++"]);
+        for (const value of ["a.b", "x|y", "c++"]) assert.isTrue(re.test(value));
+        for (const value of ["axb", "x", "y", "c"]) assert.isFalse(re.test(value));
+      });
+
+      it("keeps the original owner for identically named roles across lane sets", async () => {
+        const model = new BpmnProcess();
+        await model.loadXml(`<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" targetNamespace="test">
+          <process id="Process">
+            <laneSet id="First"><lane id="A" name="Owner"/><lane id="B" name="Reviewer"/></laneSet>
+            <laneSet id="Second"><lane id="C" name="Owner"/><lane id="D" name="Owner"/></laneSet>
+          </process>
+        </definitions>`);
+        const owners = {
+          A: [{ memberId: "1", displayName: "Alice" }],
+          B: [{ memberId: "2", displayName: "Bob" }],
+          C: [{ memberId: "3", displayName: "Clara" }],
+          D: [{ memberId: "4", displayName: "Daniel" }],
+        };
+        const input = "role['Owner'] / role['Reviewer']";
+        expect(DataTools.parseAndInsertStringWithFieldContent(input, {}, model, owners, "de-DE", testUserFieldsConfig)).to.equal("Clara / Bob");
+        const roles = getProcessRoles(undefined, model, "owner");
+        expect(DataTools.parseAndInsertStringWithFieldContent(input, {}, roles, owners, "de-DE", testUserFieldsConfig)).to.equal("Clara / Bob");
+        expect(model.getLane("A")?.name).to.equal("Owner");
+      });
+
+      it("keeps missing placeholder values distinct from zero", () => {
+        const parse = (input: string | undefined) =>
+          DataTools.parseAndInsertStringWithFieldContent(input, {}, {}, {}, "de-DE", testUserFieldsConfig, false, "-", undefined, undefined, { zero: 0 });
+        assert.isUndefined(parse(undefined));
+        assert.equal(parse("role['unknown'].fields. riskMetric['none'] riskMetric['zero'] field['']"), "- - 0 -");
+      });
+
       describe("replaceObjectReferences", function () {
+        it("treats the object name and replacement as literals and skips inherited values", () => {
+          assert.equal(DataTools.replaceObjectReferences("a.b['k'] axb['k'] a.b['toString']", "a.b", { k: "$&" }), "$& axb['k'] ");
+        });
         it("should replace field values with {field['name']} notation", function () {
           const testString = "Hallo {field['existiert']}, wie gehts {field['existiertnicht']}\n{trölölö} {{{moepmoep}}}\nfield['existiertnicht2']\n";
           const resultString = "Hallo {Teststring eingesetzt!}, wie gehts {}\n{trölölö} {{{moepmoep}}}\n\n";
@@ -286,20 +324,29 @@ describe("sdk", function () {
           assert.equal(res, resultString);
         });
 
-        it("should replace instance values", function () {
-          const testString = "Id: 'instance['instanceId']', Titel: 'instance['title']'";
-          const resultString = "Id: 'e8b278368b1002d7', Titel: 'test instance'";
-          const res = DataTools.parseAndInsertStringWithFieldContent(testString, {}, {}, {}, "de-DE", testUserFieldsConfig, false, "", undefined, {
+        function renderInstance(text: string, defaultValue: string, isQuery = false) {
+          return DataTools.parseAndInsertStringWithFieldContent(text, {}, {}, {}, "de-DE", testUserFieldsConfig, isQuery, defaultValue, undefined, {
             instanceId: "E8B278368B1002D7",
             workspaceId: "1",
             processId: createId(),
             title: "test instance",
             takenStartEvent: "",
             reachedEndEvents: [],
+            runningSubProcesses: ["A", "B"],
+            subInstanceIds: ["C", "D'E"],
             extras: {},
           });
+        }
 
-          assert.equal(res, resultString);
+        it("preserves lists of instance IDs, including empty lists, and still escapes query values", () => {
+          expect(renderInstance("instance['runningSubProcesses']|instance['subInstanceIds']|instance['reachedEndEvents']|instance['missing']", "-")).to.equal("A,B|C,D'E||-");
+          expect(renderInstance("instance['subInstanceIds']", "-", true)).to.equal("C,D\\'E");
+          expect(renderInstance("instance['extras']|instance['constructor']", "-")).to.equal("-|-");
+        });
+
+        it("should replace instance values", function () {
+          const text = "Id: 'instance['instanceId']', Titel: 'instance['title']'";
+          expect(renderInstance(text, "")).to.equal("Id: 'e8b278368b1002d7', Titel: 'test instance'");
         });
 
         it("should replace risk metrics", function () {

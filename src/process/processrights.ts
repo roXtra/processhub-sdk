@@ -2,11 +2,10 @@ import { tl } from "../tl.js";
 import { getDefaultRoleGroup, hasEditAccess, IUserDetails, IUserDetailsNoExtras, Licence, PredefinedGroups } from "../user/userinterfaces.js";
 import { BpmnProcess } from "./bpmn/bpmnprocess.js";
 import { internalWorkflowsWorkspaceId, IWorkspaceDetails, IWorkspaceMember, StateWorkspaceDetails } from "../workspace/workspaceinterfaces.js";
-import { IProcessDetails, ProcessViewAccess } from "./processinterfaces.js";
+import { IProcessDetails, IStartButtonMap, ProcessViewAccess } from "./processinterfaces.js";
 import { error, isTrue } from "../tools/assert.js";
 import { isGroupId, isUserId } from "../tools/guid.js";
 import { Bpmn } from "modeler/bpmn/bpmn";
-import isEqual from "lodash/isEqual.js";
 import { ModuleName } from "../modules/imodule.js";
 import { StateProcessDetails } from "./processstate.js";
 import { StateUserDetails } from "../user/phclient.js";
@@ -97,6 +96,10 @@ export function isDefaultProcessRole(roleId: string): boolean {
   );
 }
 
+function getRole(roles: Partial<IProcessRoles>, id: string): IProcessRole | undefined {
+  return Object.hasOwn(roles, id) ? roles[id] : undefined;
+}
+
 export function getProcessRoles(
   currentRoles: IProcessRoles | undefined,
   bpmnProcess: BpmnProcess | undefined,
@@ -112,17 +115,19 @@ export function getProcessRoles(
   if (bpmnProcess != null) {
     // Set default owners for all roles
     const lanes = bpmnProcess.getLanes(false);
-    lanes.map((lane) => {
-      if (processRoles[lane.id] == null) {
-        processRoles[lane.id] = { potentialRoleOwners: [{ memberId: defaultRoleOwnerId }] };
+    for (const lane of lanes) {
+      let role = getRole(processRoles, lane.id);
+      if (!role) {
+        role = { potentialRoleOwners: [{ memberId: defaultRoleOwnerId }] };
+        Object.defineProperty(processRoles, lane.id, { value: role, enumerable: true, configurable: true, writable: true });
       }
-      processRoles[lane.id].roleName = lane.name;
+      role.roleName = lane.name;
 
       // Clean up starting role setting from all lanes, will be added again in next step
-      delete processRoles[lane.id].isStartingRole;
-      delete processRoles[lane.id].isStartingByMailRole;
-      delete processRoles[lane.id].isStartingByTimerRole;
-    });
+      delete role.isStartingRole;
+      delete role.isStartingByMailRole;
+      delete role.isStartingByTimerRole;
+    }
 
     // Set starting roles
     const startEvents = bpmnProcess.getStartEvents(bpmnProcess.processId());
@@ -147,28 +152,26 @@ export function getProcessRoles(
 
     // Add anonymous StartEvent user to process role and viewer role
     for (const startEvent of startEvents) {
-      const extensions = BpmnProcess.getExtensionValues(startEvent);
-      if (extensions.anonymousStart && extensions.anonymousStartUserId) {
-        const role = bpmnProcess.getLaneOfFlowNode(startEvent.id);
-        if (role) {
-          const addToRole = (role: IProcessRole): void => {
-            if (role) {
-              if (extensions.anonymousStartUserId) {
-                if (!role.potentialRoleOwners.find((o) => o.memberId === extensions.anonymousStartUserId)) {
-                  role.potentialRoleOwners.push({ memberId: extensions.anonymousStartUserId });
-                }
-              }
-            }
-          };
-          addToRole(processRoles[role.id]);
-          processRoles[DefaultRoles.Viewer] = processRoles[DefaultRoles.Viewer] || { potentialRoleOwners: [{ memberId: defaultRoleOwnerId }] };
-          addToRole(processRoles[DefaultRoles.Viewer]);
+      const { anonymousStart, anonymousStartUserId } = BpmnProcess.getExtensionValues(startEvent);
+      if (!anonymousStart || !anonymousStartUserId) continue;
+      const lane = bpmnProcess.getLaneOfFlowNode(startEvent.id);
+      if (!lane) continue;
+
+      const addToRole = (role: IProcessRole | undefined): void => {
+        if (role && !role.potentialRoleOwners.some((owner) => owner.memberId === anonymousStartUserId)) {
+          role.potentialRoleOwners.push({ memberId: anonymousStartUserId });
         }
+      };
+      addToRole(getRole(processRoles, lane.id));
+      if (!getRole(processRoles, DefaultRoles.Viewer)) {
+        processRoles[DefaultRoles.Viewer] = { potentialRoleOwners: [{ memberId: defaultRoleOwnerId }] };
       }
+      addToRole(processRoles[DefaultRoles.Viewer]);
     }
 
     // Backwards compatibility for new dashboard access control
-    if (!processRoles[DefaultRoles.DashboardViewer] || processRoles[DefaultRoles.DashboardViewer].potentialRoleOwners.length === 0) {
+    const viewer = getRole(processRoles, DefaultRoles.DashboardViewer);
+    if (!viewer || viewer.potentialRoleOwners.length === 0) {
       if (dashBoardAccess === ProcessViewAccess.WorkspaceMembersSeeAll) {
         processRoles[DefaultRoles.DashboardViewer] = { potentialRoleOwners: [{ memberId: PredefinedGroups.AllWorkspaceMembers }] };
       } else {
@@ -177,7 +180,7 @@ export function getProcessRoles(
     }
 
     // Backwards compatibility for new audit trail access control
-    if (!processRoles[DefaultRoles.AuditTrailViewer]) {
+    if (!getRole(processRoles, DefaultRoles.AuditTrailViewer)) {
       processRoles[DefaultRoles.AuditTrailViewer] = { potentialRoleOwners: [{ memberId: PredefinedGroups.AllWorkspaceMembers }] };
     }
 
@@ -242,9 +245,10 @@ export function isPotentialRoleOwner(
     return false;
   }
 
-  if (roles[roleId] == null || roles[roleId].potentialRoleOwners == null) return false;
+  const selectedRole = getRole(roles, roleId);
+  if (!selectedRole || !Array.isArray(selectedRole.potentialRoleOwners)) return false;
 
-  for (const potentialRoleOwner of roles[roleId].potentialRoleOwners) {
+  for (const potentialRoleOwner of selectedRole.potentialRoleOwners) {
     if (potentialRoleOwner.memberId === userId) {
       // Always accept current roleOwners (process might have been changed, we still want to accept existing owners)
       return true;
@@ -327,12 +331,13 @@ export function getPotentialRoleOwnersForProcessRole(
   }
 
   for (const role in processDetails.extras.processRoles) {
-    if ((roleId == null || role === roleId) && processDetails.extras.processRoles[role]) {
+    const currentRole = getRole(processDetails.extras.processRoles, role);
+    if ((roleId == null || role === roleId) && currentRole) {
       const owners: IPotentialRoleOwners = {
         potentialRoleOwner: [],
       };
       let addedWsMembers = false;
-      for (const potentialOwner of processDetails.extras.processRoles[role].potentialRoleOwners) {
+      for (const potentialOwner of currentRole.potentialRoleOwners) {
         if ((potentialOwner.memberId === PredefinedGroups.AllWorkspaceMembers || potentialOwner.memberId === PredefinedGroups.Everybody) && !addedWsMembers) {
           // All workspace members are potential owners
           if (workspaceDetails.extras.members) {
@@ -350,7 +355,7 @@ export function getPotentialRoleOwnersForProcessRole(
         } else if (isGroupId(potentialOwner.memberId)) {
           if (workspaceDetails.extras.groups) {
             const group = workspaceDetails.extras.groups.find((g) => g.groupId === potentialOwner.memberId);
-            if (group && group.memberIds) {
+            if (group && Array.isArray(group.memberIds)) {
               for (const memberId of group.memberIds) {
                 const member = workspaceDetails.extras.members?.[memberId];
                 if (member) {
@@ -394,7 +399,7 @@ export function isProcessManager(process: IProcessDetails | StateProcessDetails 
   return isProcessOwner(process, currentUser) || (process.userRights & ProcessAccessRights.ManageProcess) !== 0;
 }
 
-export function canViewProcess(process: IProcessDetails | StateProcessDetails): boolean {
+export function canViewProcess(process: IProcessDetails | StateProcessDetails | undefined | null): boolean {
   if (process == null || process.userRights == null) return false;
 
   return (process.userRights & ProcessAccessRights.ViewProcess) !== 0;
@@ -426,16 +431,8 @@ export function canSimulateProcess(process: IProcessDetails | StateProcessDetail
 }
 
 export function canStartProcess(process: IProcessDetails | StateProcessDetails | undefined, startEventId: string | undefined): boolean {
-  if (process == null) return false;
-
-  if (startEventId == null) return false;
-
-  if (process.userStartEvents == null || isEqual(process.userStartEvents, {})) {
-    return false;
-  }
-
-  // If userStartEvent is in map, user is allowed to start process
-  return process.userStartEvents[startEventId] != null;
+  const starts: Partial<IStartButtonMap> | undefined = process?.userStartEvents;
+  return starts != null && startEventId != null && Object.hasOwn(starts, startEventId) && starts[startEventId] != null;
 }
 
 export function canStartProcessByMail(process: IProcessDetails | StateProcessDetails | undefined, user: StateUserDetails | IUserDetails | IUserDetailsNoExtras): boolean {
@@ -451,18 +448,18 @@ export function canStartProcessByTimer(process: IProcessDetails | StateProcessDe
   return hasEditAccess(user) && (process.userRights & ProcessAccessRights.StartProcessByTimer) !== 0;
 }
 
-export function canViewTodos(process: IProcessDetails | StateProcessDetails): boolean {
+export function canViewTodos(process: IProcessDetails | StateProcessDetails | undefined | null): boolean {
   if (process == null || process.userRights == null) return false;
 
   return canViewAllTodos(process) || process.userRights !== ProcessAccessRights.None;
 }
-export function canViewAllTodos(process: IProcessDetails | StateProcessDetails): boolean {
+export function canViewAllTodos(process: IProcessDetails | StateProcessDetails | undefined | null): boolean {
   if (process == null || process.userRights == null) return false;
 
   return (process.userRights & ProcessAccessRights.ViewAllTodos) !== 0;
 }
 
-export function canViewArchive(process: IProcessDetails | StateProcessDetails): boolean {
+export function canViewArchive(process: IProcessDetails | StateProcessDetails | undefined | null): boolean {
   if (process == null || process.userRights == null) return false;
 
   return process.userRights !== ProcessAccessRights.None;

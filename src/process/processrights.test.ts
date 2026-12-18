@@ -9,6 +9,11 @@ import {
   canStartProcess,
   canStartProcessByMail,
   canStartProcessByTimer,
+  canViewProcess,
+  canViewTodos,
+  canViewAllTodos,
+  canViewArchive,
+  getProcessRoles,
 } from "./processrights.js";
 import { createBpmnTemplate } from "./bpmn/bpmnmoddlehelper.js";
 import { ILoadTemplateReply } from "./legacyapi.js";
@@ -52,6 +57,40 @@ const testUser: IUserDetails = {
 describe("sdk", function () {
   describe("process", function () {
     describe("processrights", function () {
+      it("denies access when process details are unavailable", function () {
+        for (const missing of [undefined, null]) {
+          expect(canViewProcess(missing)).to.equal(false);
+          expect(canViewTodos(missing)).to.equal(false);
+          expect(canViewAllTodos(missing)).to.equal(false);
+          expect(canViewArchive(missing)).to.equal(false);
+        }
+      });
+
+      it("only starts events assigned directly to the user", function () {
+        const process = { ...testProcess, userStartEvents: { start: { laneId: "lane", onlyRoxFileField: false } } };
+        expect(canStartProcess(process, "start")).to.equal(true);
+        expect(canStartProcess(process, "unknown")).to.equal(false);
+        expect(canStartProcess(process, "toString")).to.equal(false);
+      });
+
+      it("adds missing roles without duplicating an anonymous starter on repeated reads", async function () {
+        const model = new BpmnProcess();
+        await model.loadXml(`<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" targetNamespace="test">
+          <process id="Process">
+            <laneSet id="Roles"><lane id="Team" name="Team"><flowNodeRef>Start</flowNodeRef></lane></laneSet>
+            <startEvent id="Start" />
+          </process>
+        </definitions>`);
+        const start = model.getStartEvents("Process")[0];
+        BpmnProcess.addOrUpdateExtension(start, "anonymous-start", true, "Boolean");
+        BpmnProcess.addOrUpdateExtension(start, "anonymous-start-userid", "guest", "Text");
+        const roles = getProcessRoles(undefined, model, "owner");
+        getProcessRoles(roles, model, "owner");
+        for (const role of [roles.Team, roles[DefaultRoles.Viewer]]) {
+          expect(role.potentialRoleOwners.map((owner) => owner.memberId)).to.deep.equal(["owner", "guest"]);
+        }
+      });
+
       describe("isDefaultRole", function () {
         it("Follower", function () {
           expect(isDefaultRole(DefaultRoles.Follower)).to.equal(true);
