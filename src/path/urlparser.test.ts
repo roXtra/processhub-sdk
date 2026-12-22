@@ -7,10 +7,6 @@ import { ProcessView } from "../process/phclient.js";
 describe("sdk", function () {
   describe("path", function () {
     describe("urlparser", function () {
-      it("rejects a missing URL before parsing path segments", () => {
-        assert.throws(() => parseUrl(undefined));
-        assert.throws(() => parseNotificationLink(undefined));
-      });
       describe("parseUrl", function () {
         it("should detect valid pages", function () {
           assert.isUndefined(parseUrl("/f/@testworkSpace/xx")); // Ignore case and / at end

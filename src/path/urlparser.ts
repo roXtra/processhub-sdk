@@ -7,21 +7,23 @@ import { getBackendUrl, getBasePath } from "../config.js";
 
 export const AuditsOfflineRoute = "audits-offline";
 
-function splitPath(fullUrlWithBase: string | undefined, base: string): string[] {
-  const fullUrl = fullUrlWithBase !== undefined ? fullUrlWithBase.toLowerCase().replace(base.toLowerCase(), "") : "";
-  isTrue(fullUrl.startsWith("/"), "Url doesn't start with /");
-  const url = fullUrl.slice(1);
-  return (url.endsWith("/") ? url.slice(0, -1) : url).split("/");
-}
-
-export function parseUrl(fullUrlWithBase: string | undefined): IPathDetails | undefined {
+export function parseUrl(fullUrlWithBase: string): IPathDetails | undefined {
   const path: IPathDetails = {};
-  const split = splitPath(fullUrlWithBase, getBackendUrl());
+  const backendUrl = getBackendUrl().toLowerCase();
+  const fullUrl = fullUrlWithBase !== undefined ? fullUrlWithBase.toLowerCase().replace(backendUrl, "") : "";
+
+  // Split path
+  isTrue(fullUrl.substr(0, 1) === "/", "Url doesn't start with /");
+  let url = fullUrl.toLowerCase().substr(1);
+  if (url.endsWith("/"))
+    // Ignore "/" on end
+    url = url.substr(0, url.length - 1);
+  const split = url.split("/");
 
   // Url is f/... for module f
 
   // Pages not related to workspace
-  let part = split.at(1);
+  let part = split[1];
   if (part == null || (part === "" && split.length === 2) || (part === "profile" && split.length === 2) || (part === "i" && split.length >= 3)) {
     // Instance and Todo-links are handled on StartPage
     path.page = Page.StartPage;
@@ -39,7 +41,7 @@ export function parseUrl(fullUrlWithBase: string | undefined): IPathDetails | un
   // ...otherwise workspace or riskmanagement must follow
 
   // -> Workspace
-  path.workspaceUrlName = part.slice(1);
+  path.workspaceUrlName = part.substr(1);
 
   part = split.length >= 3 ? split[2] : WorkspaceView.Processes;
   if (isValidWorkspaceView(part) && split.length <= 3) {
@@ -66,9 +68,18 @@ export function parseUrl(fullUrlWithBase: string | undefined): IPathDetails | un
   } else return undefined;
 }
 
-export function parseNotificationLink(fullUrlWithBase: string | undefined): INotificationLinkElements {
+export function parseNotificationLink(fullUrlWithBase: string): INotificationLinkElements {
   const elements: INotificationLinkElements = {};
-  const split = splitPath(fullUrlWithBase, getBasePath());
+  const basePath = getBasePath().toLowerCase();
+  const fullUrl = fullUrlWithBase !== undefined ? fullUrlWithBase.toLowerCase().replace(basePath, "") : "";
+
+  // Split path
+  isTrue(fullUrl.substr(0, 1) === "/", "Url doesn't start with /");
+  let url = fullUrl.toLowerCase().substr(1);
+  if (url.endsWith("/"))
+    // Ignore "/" on end
+    url = url.substr(0, url.length - 1);
+  const split = url.split("/");
 
   // Index 0 is the module, e.g. f or riskmanagement (f/i/...)
   const index = 1;
@@ -76,7 +87,7 @@ export function parseNotificationLink(fullUrlWithBase: string | undefined): INot
   if (split[index] !== "i" || split.length < 3) return elements;
 
   let nextPart = split[index + 1];
-  if (nextPart.startsWith("@")) {
+  if (nextPart.substr(0, 1) === "@") {
     // Old links had workspaceUrl - ignore
   } else {
     elements.workspaceId = nextPart;

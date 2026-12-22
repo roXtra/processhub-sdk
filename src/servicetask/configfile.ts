@@ -29,8 +29,6 @@ export async function readConfigFile<T = IServiceConfigSecret>(
   schema: Joi.Schema<T> = IServiceConfigSchema,
 ): Promise<T | undefined> {
   try {
-    // The host supplies the service's configuration path. Never resolve a path from a BPMN field here.
-    // eslint-disable-next-line security/detect-non-literal-fs-filename -- The deployment determines the config location.
     const configData = await fs.readFile(configPath, "utf8");
     const config = validateType<T>(schema, JSON.parse(configData));
     return config;

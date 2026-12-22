@@ -3,12 +3,8 @@ import { Bpmn, Bpmndi } from "../bpmn/index.js";
 import { bpmnModdleInstance } from "./bpmnmoddlehelper.js";
 import { Dc } from "modeler/bpmn/dc";
 import { IRowDetails } from "../phclient.js";
+import { isTrue } from "../../tools/assert.js";
 import { getLastArrayEntry } from "../../tools/array.js";
-import { findTask, getFlowElements, getFlowTarget } from "./bpmnlookup.js";
-
-function getShapeElement(shape: Partial<Bpmndi.IBPMNShape>): Bpmn.IBaseElement | undefined {
-  return shape.bpmnElement;
-}
 
 export class Waypoint {
   x: number;
@@ -52,9 +48,13 @@ export class BpmnProcessDiagram {
   public getShapeFromDiagram(shapeId: string): Bpmndi.IBPMNShape | undefined {
     const diagram = this.getDiagramElement();
     for (const planeElement of diagram.plane.planeElement) {
-      if (planeElement.$type !== "bpmndi:BPMNShape") continue;
-      const shape = planeElement as Bpmndi.IBPMNShape;
-      if (getShapeElement(shape)?.id === shapeId) return shape;
+      if (
+        planeElement.$type === "bpmndi:BPMNShape" &&
+        (planeElement as Bpmndi.IBPMNShape).bpmnElement != null &&
+        (planeElement as Bpmndi.IBPMNShape).bpmnElement.id === shapeId
+      ) {
+        return planeElement as Bpmndi.IBPMNShape;
+      }
     }
     return undefined;
   }
@@ -72,7 +72,7 @@ export class BpmnProcessDiagram {
     const res: Bpmndi.IBPMNShape[] = [];
     const diagram = this.getDiagramElement();
     for (const planeElement of diagram.plane.planeElement) {
-      if (planeElement.$type === "bpmndi:BPMNShape" && getShapeElement(planeElement as Bpmndi.IBPMNShape)?.$type === "bpmn:EndEvent") {
+      if (planeElement.$type === "bpmndi:BPMNShape" && (planeElement as Bpmndi.IBPMNShape).bpmnElement.$type === "bpmn:EndEvent") {
         res.push(planeElement as Bpmndi.IBPMNShape);
       }
     }
@@ -80,27 +80,41 @@ export class BpmnProcessDiagram {
   }
 
   public generateBPMNDiagram(processId: string, rowDetails: IRowDetails[]): void {
+    const copyTaskIdsOrderFromTable: IRowDetails[] = JSON.parse(JSON.stringify(rowDetails));
     const diagram = this.getDiagramElement();
     // Für die Berechnung der gesamt Breite
     const process = this.bpmnProcess.getProcess(processId);
-    const flowElements = getFlowElements(process);
-    const amountOfProcesses = flowElements.filter((e) => e.$type === "bpmn:UserTask" || e.$type === "bpmn:SendTask").length;
-    const amountOfSequences = flowElements.filter((e) => e.$type === "bpmn:SequenceFlow").length;
+    const amountOfProcesses = process.flowElements.filter((e) => e.$type === "bpmn:UserTask" || e.$type === "bpmn:SendTask").length;
+    const amountOfSequences = process.flowElements.filter((e) => e.$type === "bpmn:SequenceFlow").length;
 
     const allGateways = this.bpmnProcess.getAllExclusiveGateways();
 
-    const startsWithEvent = rowDetails.length > 0 && this.bpmnProcess.getExistingActivityObject(rowDetails[0].taskId)?.$type === "bpmn:StartEvent";
-    const taskRows = startsWithEvent ? rowDetails.slice(1) : rowDetails;
-    const sortedTasks = taskRows.map((row) => findTask(process, row.taskId)).filter((task) => task !== undefined);
+    const amountOfOutgoingsOnGateways = 0;
     let amountOfOutgoingsOnTasksUnderpass = 0;
-    for (const row of taskRows) {
-      if (Array.isArray(row.jumpsTo) && row.jumpsTo.length > 0) {
-        amountOfOutgoingsOnTasksUnderpass += row.jumpsTo.length - 1;
+
+    let sortedTasks: Bpmn.IFlowNode[] = [];
+    if (copyTaskIdsOrderFromTable != null && copyTaskIdsOrderFromTable.length > 0) {
+      const tmp = this.bpmnProcess.getExistingActivityObject(copyTaskIdsOrderFromTable[0].taskId);
+      if (tmp != null && tmp.$type === "bpmn:StartEvent") {
+        copyTaskIdsOrderFromTable.splice(0, 1);
       }
     }
 
+    sortedTasks = copyTaskIdsOrderFromTable.map((row) => this.bpmnProcess.getExistingTask(this.bpmnProcess.processId(), row.taskId));
+
+    copyTaskIdsOrderFromTable.forEach((row) => {
+      if (row.jumpsTo != null && row.jumpsTo.length > 0) {
+        amountOfOutgoingsOnTasksUnderpass += row.jumpsTo.length - 1;
+      }
+    });
+
     // Anzahl der Prozesse + anzahl der seuqenzen + feste werte für anfang und ende
-    const poolWidth: number = amountOfProcesses * BpmnProcessDiagram.TASK_WIDTH + amountOfSequences * BpmnProcessDiagram.SPACE_BETWEEN_TASKS + allGateways.length * 36 + 200;
+    const poolWidth: number =
+      amountOfProcesses * BpmnProcessDiagram.TASK_WIDTH +
+      (amountOfSequences - amountOfOutgoingsOnGateways) * BpmnProcessDiagram.SPACE_BETWEEN_TASKS +
+      allGateways.length * 36 +
+      // - (amountOfProcessesWithMultipleOutgoing * BpmnProcessDiagram.SPACE_BETWEEN_TASKS)
+      200;
     // Die lane ist genau 30 pixel kürzer wie der Pool wegen der Beschriftung!
     const laneWidth: number = poolWidth - 30;
     // Diagramm Elements entfernen bevor man sie erneut hinzufügt
@@ -112,7 +126,9 @@ export class BpmnProcessDiagram {
     const laneDictionaries: ILaneDictionary[] = [];
     // 20 => buffer and 10 is multiply factor for each extra flow
     const extraFlowFactor: number =
-      allGateways.length === 0 && amountOfOutgoingsOnTasksUnderpass === 0 ? 0 : BpmnProcessDiagram.SPACE_TO_LOWER_JUMP_SF + amountOfOutgoingsOnTasksUnderpass * 10;
+      allGateways.length === 0 && amountOfOutgoingsOnTasksUnderpass === 0
+        ? 0
+        : BpmnProcessDiagram.SPACE_TO_LOWER_JUMP_SF + amountOfOutgoingsOnGateways * 10 + amountOfOutgoingsOnTasksUnderpass * 10;
     const lastLaneHeight: number = this.diagramLaneHeight + extraFlowFactor;
     if (lanes.length > 0) {
       // Zeichnen der Lanes
@@ -155,25 +171,43 @@ export class BpmnProcessDiagram {
         }
       }
 
-      const startEvents = flowElements.filter((element) => element.$type === "bpmn:StartEvent");
-      startEvents.sort((a, b) => {
+      // Zechnen aller Objekte im Diagramm
+      const process = this.bpmnProcess.getProcess(processId);
+
+      const flowElements = process.flowElements;
+      let drawObjectList: Bpmn.IFlowNode[] = [];
+      let startElementObject = flowElements.filter((e) => e.$type === "bpmn:StartEvent");
+      startElementObject = startElementObject.sort((a, b) => {
         if ((a as Bpmn.IStartEvent).eventDefinitions == null) return -1;
+
         if ((b as Bpmn.IStartEvent).eventDefinitions == null) return 1;
         return 0;
       });
+      drawObjectList = drawObjectList.concat(startElementObject);
 
+      drawObjectList = drawObjectList.concat(sortedTasks);
+
+      const gates: Bpmn.IFlowNode[] = this.bpmnProcess.getAllExclusiveGateways();
+      // DrawObjectList = drawObjectList.concat(gats);
+
+      // this.recursiveGenerateDiagramTasks(diagram, laneDictionaries, startElementObject[0], (this.diagramXStartParam + 100));
       const ends = this.bpmnProcess.getEndEvents(this.bpmnProcess.processId());
-      const drawObjectList: Bpmn.IFlowNode[] = [...startEvents, ...sortedTasks, ...ends];
+      drawObjectList = drawObjectList.concat(ends);
 
       for (let i = 0; i < drawObjectList.length; i++) {
         const task = drawObjectList[i];
-        if (task.$type !== "bpmn:EndEvent" && task.outgoing?.some((out) => getFlowTarget(out)?.$type === "bpmn:ExclusiveGateway")) {
-          const gate = allGateways.find((g) => g.incoming?.some((inc: Partial<Bpmn.ISequenceFlow>) => inc.sourceRef?.id === task.id));
-          if (gate && !drawObjectList.some((obj) => obj.id === gate.id)) {
-            drawObjectList.splice(i + 1, 0, gate);
+        if (task != null && task.$type !== "bpmn:EndEvent" && task.outgoing != null && task.outgoing.find((out) => out.targetRef.$type === "bpmn:ExclusiveGateway")) {
+          const gate = gates.find((g) => g.incoming && g.incoming.find((inc) => inc.sourceRef.id === task.id) != null);
+          if (gate) {
+            if (drawObjectList.find((obj) => obj.id === gate.id) == null) {
+              drawObjectList.splice(i + 1, 0, gate);
+            }
           }
         }
       }
+
+      // Filter undefined
+      drawObjectList = drawObjectList.filter((elem) => elem != null);
 
       this.drawAllTasks(diagram, laneDictionaries, drawObjectList, this.diagramXStartParam + 100);
 
@@ -185,11 +219,16 @@ export class BpmnProcessDiagram {
 
       for (let i = 0; i < drawObjectList.length; i++) {
         const thisObj = drawObjectList[i];
-        const nextObj = drawObjectList.at(i + 1);
-        const flow = sequenceFlows.find(
-          (sf: Partial<Bpmn.ISequenceFlow>) => sf.sourceRef?.id === thisObj.id && (thisObj.$type === "bpmn:StartEvent" || (nextObj && sf.targetRef?.id === nextObj.id)),
-        );
-        if (flow) normalSequenceFlows.push(flow);
+        const nextObj = drawObjectList[i + 1];
+        let tmpSf = sequenceFlows.find((sf) => sf.sourceRef.id === thisObj.id && sf.targetRef.id === nextObj.id);
+        if (tmpSf != null || thisObj.$type === "bpmn:StartEvent") {
+          if (thisObj.$type === "bpmn:StartEvent") {
+            tmpSf = sequenceFlows.find((sf) => sf.sourceRef.id === thisObj.id);
+          }
+          if (tmpSf != null) {
+            normalSequenceFlows.push(tmpSf);
+          }
+        }
       }
 
       const jumpSequenceFlows = sequenceFlows.filter((sf) => !normalSequenceFlows.includes(sf));
@@ -265,20 +304,20 @@ export class BpmnProcessDiagram {
   ): void {
     let waypoints: Waypoint[] = [];
     // Hole die beiden Diagramm Objekte von Quell und Ziel Objekt
-    const requireRef = (ref: Bpmn.IFlowNode | undefined, side: string): Bpmn.IFlowNode => {
-      if (!ref) throw new Error("Missing " + side + " reference for " + flowObject.id);
-      return ref;
-    };
-    const sourceRef = requireRef(flowObject.sourceRef, "source");
+    const sourceRef = flowObject.sourceRef;
     const sourceDiagramObject = this.getShapeFromDiagram(sourceRef.id);
     if (!sourceDiagramObject) {
       throw new Error("No diagram shape found for " + sourceRef.id);
     }
-    const targetRef = requireRef(flowObject.targetRef, "target");
+    const targetRef = flowObject.targetRef;
     const targetDiagramObject = this.getShapeFromDiagram(targetRef.id);
     if (!targetDiagramObject) {
       throw new Error("No diagram shape found for " + targetRef.id);
     }
+    isTrue(sourceRef != null, "Missing Ref Source: " + String(flowObject.id));
+    isTrue(sourceDiagramObject != null, "Missing Object Source with ID: " + sourceRef.id);
+    isTrue(targetRef != null, "Missing Target Source: " + String(flowObject.id));
+    isTrue(targetDiagramObject != null, "Missing Object Target with ID: " + targetRef.id);
 
     if (drawJumpFlow) {
       waypoints = this.getWaypointsBetweenObjectsUnderpass(sourceDiagramObject, targetDiagramObject, numberOfJumpEdge, laneDictionaries);

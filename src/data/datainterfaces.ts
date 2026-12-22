@@ -24,7 +24,7 @@ export function convertFieldConfig(config: IFieldConfig): IFieldConfig {
   config.conditionBuilderMode = typeof conditionBuilderMode !== "undefined" ? conditionBuilderMode : true;
   config.conditionExpression = typeof conditionExpression !== "undefined" ? conditionExpression : "";
   config.validationExpression = typeof validationExpression !== "undefined" ? validationExpression : "";
-  config.validationBuilderMode = typeof validationBuilderMode !== "undefined" ? validationBuilderMode : !validationExpression;
+  config.validationBuilderMode = typeof validationBuilderMode !== "undefined" ? validationBuilderMode : !(validationExpression != null && validationExpression.length > 0);
   return config;
 }
 

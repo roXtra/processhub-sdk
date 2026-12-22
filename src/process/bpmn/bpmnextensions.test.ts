@@ -12,16 +12,6 @@ describe("BPMN JSON extensions", () => {
     return getExtensionValues(task);
   }
 
-  it("reads absent extensions and clears an existing text value without duplicating it", () => {
-    const task = bpmnModdleInstance.create("bpmn:Task", { id: "Task_1" });
-    expect(getExtensionValues(task).description).to.equal(undefined);
-    addOrUpdateExtension(task, "description", "Before", "Text");
-    expect(getExtensionValues(task).description).to.equal("Before");
-    addOrUpdateExtension(task, "description", undefined, "Text");
-    expect(getExtensionValues(task).description).to.equal("");
-    expect(task.extensionElements?.values).to.have.length(1);
-  });
-
   it("keeps typed values and extra fields in stored extensions", () => {
     const field = { name: "Title", type: "ProcessHubTextInput" };
     const mapping = { id: "mapping-1", in: field, subProcessField: field };

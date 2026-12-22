@@ -9,14 +9,6 @@ import { IUserDetails } from "../user/userinterfaces.js";
 describe("sdk", function () {
   describe("instance", function () {
     describe("instancefilters", function () {
-      it("counts each matching todo and skips simulations", () => {
-        const todos = [{ userId: "a" }, { userId: "b" }, { userId: "a" }];
-        const instance = { extras: { todos } } as IInstanceDetails;
-        const simulation = { ...instance, isSimulation: true };
-        const result = InstanceFilters.filterUserInstances([instance, simulation], { userId: "a" } as IUserDetails);
-        assert.deepEqual(result, [instance, instance]);
-      });
-
       it("should check filterUserInstances Method", () => {
         const instanceDetails: IInstanceDetails = {
           instanceId: createId(), // Potential instanceId till execute

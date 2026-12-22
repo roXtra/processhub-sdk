@@ -145,12 +145,11 @@ export function getExtensionValues(activityObject: Bpmn.IActivity | undefined): 
     signalCatchEventRoles: undefined,
   };
 
-  const entries: Array<Bpmn.IExtensionElements["values"][number] | null | undefined> | undefined = activityObject?.extensionElements?.values;
-  if (!entries) {
+  if (activityObject == null || activityObject.extensionElements == null || (activityObject.extensionElements != null && activityObject.extensionElements.values == null)) {
     return returnValue;
   }
 
-  for (const values of entries) {
+  for (const values of activityObject.extensionElements.values) {
     if (values != null && values.$children != null) {
       for (const child of values.$children) {
         const name = child.name as BpmnExtensionName;
@@ -308,12 +307,8 @@ export function getExtensionValues(activityObject: Bpmn.IActivity | undefined): 
   return returnValue;
 }
 
-export function addOrUpdateExtension(
-  baseElement: Bpmn.IBaseElement,
-  key: BpmnExtensionName,
-  value: string | boolean | unknown[] | null | undefined,
-  extensionValueType: TaskSettingsValueType,
-): void {
+// oxlint-disable-next-line typescript/no-empty-object-type
+export function addOrUpdateExtension(baseElement: Bpmn.IBaseElement, key: BpmnExtensionName, value: string | boolean | {}[], extensionValueType: TaskSettingsValueType): void {
   if (extensionValueType === "List") {
     value = JSON.stringify(value);
   }
@@ -327,9 +322,9 @@ export function addOrUpdateExtension(
   if (!baseElement.extensionElements) {
     baseElement.extensionElements = bpmnModdleInstance.create("bpmn:ExtensionElements", { values: [] });
   }
-  let phInOut = baseElement.extensionElements.values.find((e) => e.$type === "processhub:inputOutput");
+  let phInOut = baseElement.extensionElements.values.find((e) => e.$type === "processhub:inputOutput") as Processhub.IInputOutput;
   if (!phInOut || phInOut.$children == null) {
-    phInOut = bpmnModdleInstance.createAny("processhub:inputOutput", "http://processhub.com/schema/1.0/bpmn", {});
+    phInOut = bpmnModdleInstance.createAny("processhub:inputOutput", "http://processhub.com/schema/1.0/bpmn", {}) as Processhub.IInputOutput;
     phInOut.$children = [];
     baseElement.extensionElements.values.push(phInOut);
   }
@@ -343,9 +338,8 @@ export function addOrUpdateExtension(
 }
 
 export function getExtensionBody(flowNode: Bpmn.IFlowNode, settingsName: BpmnExtensionName): string | undefined {
-  const entries = flowNode.extensionElements?.values;
-  if (entries) {
-    const phInOut = entries.find((e) => e.$type === "processhub:inputOutput");
+  if (flowNode.extensionElements && flowNode.extensionElements.values) {
+    const phInOut = flowNode.extensionElements.values.find((e) => e.$type === "processhub:inputOutput") as Processhub.IInputOutput;
     if (phInOut && phInOut.$children) {
       const descriptionElement = phInOut.$children.find((c) => (c as Processhub.IInputParameter).name === settingsName);
       if (descriptionElement && descriptionElement.$body) {

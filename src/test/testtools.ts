@@ -1,4 +1,4 @@
-import { createServiceTaskEnvironment, IServiceTaskEnvironment } from "../servicetask/servicetaskenvironment.js";
+import { IServiceTaskEnvironment } from "../servicetask/servicetaskenvironment.js";
 import { PREVIEW_FILENAME } from "../filestore/ifilestore.js";
 import { ISendMailTemplateReply } from "../mailer/mailerinterfaces.js";
 import { IProcessDetails } from "../process/processinterfaces.js";
@@ -53,11 +53,12 @@ export const testUserFieldsConfigEn: IUserFieldsConfig = {
 };
 
 export function createEmptyTestServiceEnvironment(bpmnXml: string): IServiceTaskEnvironment {
-  return createServiceTaskEnvironment({
+  return {
     roXtraBaseUrl: "http://localhost/roxtra/",
     bpmnXml,
     bpmnTaskId: "",
     bpmnTaskName: "",
+    fieldContents: {},
     instanceDetails: {
       title: "",
       instanceId: "",
@@ -270,5 +271,5 @@ export function createEmptyTestServiceEnvironment(bpmnXml: string): IServiceTask
       getGlobal: () => undefined,
       [Symbol.dispose]: () => undefined,
     }),
-  });
+  };
 }
