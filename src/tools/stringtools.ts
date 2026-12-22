@@ -78,7 +78,7 @@ export function getQueryFromGroup(group: Group, isChild?: boolean): string | und
     return isChild ? "()" : undefined;
   }
 
-  return "(" + group.rules.map((r) => ((r as Rule).field ? getQueryFromRule(r as Rule) : getQueryFromGroup(r as Group, true))).join(" " + group.combinator + " ") + ")";
+  return "(" + group.rules.map((r) => ((r as Rule).field ? getQueryFromRule(r) : getQueryFromGroup(r as Group, true))).join(" " + group.combinator + " ") + ")";
 }
 
 export function getQueryFromRule(rule: Rule): string {
