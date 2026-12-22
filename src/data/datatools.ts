@@ -5,7 +5,7 @@ import murmurhash from "murmurhash";
 import { FieldType, IFieldValue } from "./ifieldvalue.js";
 import { IFieldContentMap } from "./ifieldcontentmap.js";
 import { IFieldDefinition } from "./ifielddefinition.js";
-import { IProcessRoles, IRoleOwnerMap } from "../process/processrights.js";
+import { IProcessRoles, IRoleOwner, IRoleOwnerMap } from "../process/processrights.js";
 import { BpmnProcess } from "../process/bpmn/bpmnprocess.js";
 import { replaceOldFieldSyntax } from "../tools/stringtools.js";
 import { IInstanceDetails } from "../instance/instanceinterfaces.js";
@@ -15,7 +15,7 @@ import { IUserFieldsConfig } from "../config.js";
 export const fieldNameRegExp = /field\['([^'\]]*)'\]/;
 export const riskmetricRegExp = /riskMetric\['([^'\]]*)'\]/;
 export const roleNameRegExp = /role\['([^'\]]*)'\](\.(firstName|lastName|displayName|mail))?/;
-const roleUserFieldRegExp = /role\['([^'\]]*)'\]\.fields\.([a-zA-Z0-9]*)/;
+const roleUserFieldRegExp = /role\['([^'\]]*)'\]\.fields\.([a-zA-Z0-9]+)?/;
 
 export function replaceAll(target: string, search: string, replacement?: string, isQuery?: boolean): string {
   if (!replacement) {
@@ -59,48 +59,25 @@ function fieldValueToString(valueObject: IFieldValue, defaultValue: string, loca
  * @returns the string with replaced values
  */
 export function replaceObjectReferences(input: string, objectName: string, values: { [key: string]: string }): string {
-  const prefix = objectName + "['";
-  let result = "";
-  let start = 0;
-  let index = input.indexOf(prefix);
-  while (index !== -1) {
-    const keyStart = index + prefix.length;
-    const match = /^([^'\]]+)'\]/.exec(input.slice(keyStart));
-    if (match) {
-      const key = match[1];
-      result += input.slice(start, index);
-      if (Object.hasOwn(values, key)) result += values[key];
-      start = keyStart + match[0].length;
-      index = input.indexOf(prefix, start);
-    } else {
-      index = input.indexOf(prefix, keyStart);
+  const regex = new RegExp(`${objectName}\\['([^'\\]]*)'\\]`, "g");
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(input))) {
+    const placeHolder: string = match[0];
+    const key: string = match[1];
+
+    if (key && key.length) {
+      const replacement = values[key] || "";
+      const lengthDiff = placeHolder.length - replacement.length;
+      input = replaceAll(input, placeHolder, replacement);
+      regex.lastIndex -= lengthDiff;
     }
   }
-  return result + input.slice(start);
-}
-
-function instanceValueToString(instance: IInstanceDetails, key: string, fallback: string): string {
-  if (key === "instanceId") return instance.instanceId.toLowerCase();
-  if (!Object.hasOwn(instance, key)) return fallback;
-
-  const value: unknown = Reflect.get(instance, key);
-  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean" || value instanceof Date) return String(value);
-  // Instance ID lists used to be rendered by String(array), including "" for an empty list.
-  if (Array.isArray(value) && value.every((item: unknown) => typeof item === "string")) return value.join(",");
-  return fallback;
-}
-
-function findRoleOwners(processOrRoles: BpmnProcess | IProcessRoles, roleOwners: IRoleOwnerMap, roleName: string) {
-  const laneId =
-    processOrRoles instanceof BpmnProcess
-      ? processOrRoles.getLanes(false).find((lane) => lane.name === roleName)?.id
-      : Object.keys(processOrRoles).find((key) => processOrRoles[key].roleName == roleName);
-  return laneId && Object.hasOwn(roleOwners, laneId) ? roleOwners[laneId] : undefined;
+  return input;
 }
 
 // Different types of parameter procesOrRoles to support old services (customer)
 export function parseAndInsertStringWithFieldContent(
-  inputString: string | null | undefined,
+  inputString: string,
   fieldContentMap: IFieldContentMap | undefined,
   processOrRoles: IProcessRoles,
   roleOwners: IRoleOwnerMap,
@@ -113,7 +90,7 @@ export function parseAndInsertStringWithFieldContent(
   riskMetrics?: { [riskName: string]: number },
 ): string | undefined;
 export function parseAndInsertStringWithFieldContent(
-  inputString: string | null | undefined,
+  inputString: string,
   fieldContentMap: IFieldContentMap | undefined,
   processOrRoles: BpmnProcess,
   roleOwners: IRoleOwnerMap,
@@ -126,7 +103,7 @@ export function parseAndInsertStringWithFieldContent(
   riskMetrics?: { [riskName: string]: number },
 ): string | undefined;
 export function parseAndInsertStringWithFieldContent(
-  inputString: string | null | undefined,
+  inputString: string,
   fieldContentMap: IFieldContentMap | undefined,
   processOrRoles: BpmnProcess | IProcessRoles,
   roleOwners: IRoleOwnerMap,
@@ -158,8 +135,27 @@ export function parseAndInsertStringWithFieldContent(
     const instanceRegex = /instance\['([^'\]]*)'\]/;
     match = instanceRegex.exec(result);
     while (match) {
-      const [placeholder, key] = match;
-      result = replaceAll(result, placeholder, instanceValueToString(instance, key, defaultValue), isQuery);
+      const placeholder = match[0];
+      const key = match[1] as keyof IInstanceDetails;
+
+      if (key) {
+        switch (key) {
+          case "instanceId":
+            result = replaceAll(result, placeholder, instance.instanceId.toLowerCase(), isQuery);
+            break;
+          default:
+            {
+              const value = instance[key];
+              if (value != null) {
+                const strValue: string | number | boolean = value as string | number | boolean;
+                result = replaceAll(result, placeholder, String(strValue), isQuery);
+              } else {
+                result = replaceAll(result, placeholder, defaultValue, isQuery);
+              }
+            }
+            break;
+        }
+      }
       match = instanceRegex.exec(result);
     }
   }
@@ -170,8 +166,18 @@ export function parseAndInsertStringWithFieldContent(
     const fieldPlaceholder = match[groupIndexForFieldPlaceholder];
     const fieldName = match[groupIndexForFieldIdentifier];
 
-    const valueObject = Object.hasOwn(fieldContentMap, fieldName) ? fieldContentMap[fieldName] : undefined;
-    result = replaceAll(result, fieldPlaceholder, valueObject ? fieldValueToStringFn(fieldName, valueObject) : defaultValue, isQuery);
+    if (fieldName != null) {
+      const valueObject = fieldContentMap[fieldName];
+
+      if (valueObject) {
+        const val: string = fieldValueToStringFn(fieldName, valueObject);
+        result = replaceAll(result, fieldPlaceholder, val, isQuery);
+      } else {
+        result = replaceAll(result, fieldPlaceholder, defaultValue, isQuery);
+      }
+    }
+
+    result = replaceAll(result, fieldPlaceholder, defaultValue, isQuery);
     match = fieldNameRegExp.exec(result);
   }
 
@@ -186,12 +192,28 @@ export function parseAndInsertStringWithFieldContent(
   while (match) {
     const placeHolder: string = match[groupIndexForRolePlaceholder];
     const roleName: string = match[groupIndexForRoleIdentifier];
-    const roleProperty = match[groupIndexForRoleProperty];
-    const owners = findRoleOwners(processOrRoles, roleOwners, roleName);
-    if (owners?.length) {
-      const owner = owners[0];
-      const value = roleProperty && owner.user ? (owner.user as unknown as { [key: string]: string })[roleProperty] : owner.displayName;
-      result = replaceAll(result, placeHolder, value, isQuery);
+    let roleProperty: string | undefined = undefined;
+    if (match.length === 4) {
+      roleProperty = match[groupIndexForRoleProperty];
+    }
+    if (roleName != null) {
+      const laneId =
+        processOrRoles instanceof BpmnProcess
+          ? processOrRoles.getLanes(false).find((l) => l.name === roleName)?.id
+          : Object.keys(processOrRoles).find((key) => processOrRoles[key].roleName == roleName);
+      if (laneId) {
+        const roleOwner: IRoleOwner[] = roleOwners[laneId];
+        if (roleOwner && roleOwner.length) {
+          result = replaceAll(
+            result,
+            placeHolder,
+            roleProperty && roleOwner[0].user ? (roleOwner[0].user as unknown as { [key: string]: string })[roleProperty] : roleOwner[0].displayName,
+            isQuery,
+          );
+        } else {
+          result = replaceAll(result, placeHolder, defaultValue, isQuery);
+        }
+      }
     }
 
     result = replaceAll(result, placeHolder, defaultValue, isQuery);
@@ -220,9 +242,17 @@ export function parseAndInsertStringWithFieldContent(
     const placeHolder: string = match[0];
     const roleName: string = match[1];
 
-    const owners = roleName ? findRoleOwners(processOrRoles, roleOwners, roleName) : undefined;
-    if (owners?.length) {
-      result = replaceAll(result, placeHolder, owners[0].displayName, isQuery);
+    if (roleName && roleName.length) {
+      const laneId =
+        processOrRoles instanceof BpmnProcess
+          ? processOrRoles.getLanes(false).find((l) => l.name === roleName)?.id
+          : Object.keys(processOrRoles).find((key) => processOrRoles[key].roleName == roleName);
+      if (laneId) {
+        const roleOwner = roleOwners[laneId];
+        if (roleOwner && roleOwner.length) {
+          result = replaceAll(result, placeHolder, roleOwner[0].displayName, isQuery);
+        }
+      }
     }
     result = replaceAll(result, placeHolder, defaultValue, isQuery);
   }
@@ -233,8 +263,10 @@ export function parseAndInsertStringWithFieldContent(
       const placeHolder: string = match[0];
       const fieldName: string = match[1];
 
-      const val = Object.hasOwn(riskMetrics, fieldName) ? riskMetrics[fieldName] : undefined;
-      result = replaceAll(result, placeHolder, val?.toString() ?? defaultValue, isQuery);
+      if (fieldName && fieldName.length) {
+        const val = riskMetrics[fieldName];
+        result = replaceAll(result, placeHolder, val != null ? val.toString() : defaultValue, isQuery);
+      }
     }
   }
 
@@ -265,15 +297,25 @@ export function replaceRoleUserFields(
     const placeHolder = match[0];
     const roleName = match[1];
     const fieldId = match[2];
-    const owners = roleName && fieldId ? findRoleOwners(processOrRoles, roleOwners, roleName) : undefined;
-    if (owners?.length) {
-      let replaceWith = owners[0].user?.fields[fieldId]?.toString();
-      const userField = userFieldsConfig.fields.find((field) => field.id === fieldId);
-      if (userField?.type === "select") {
-        const selectVal = userField.fieldvalueswithcaption?.find((value) => value.value === replaceWith);
-        replaceWith = selectVal?.caption ?? replaceWith;
+    if (roleName && fieldId) {
+      const laneId =
+        processOrRoles instanceof BpmnProcess
+          ? processOrRoles.getLanes(false).find((l) => l.name === roleName)?.id
+          : Object.keys(processOrRoles).find((key) => processOrRoles[key].roleName == roleName);
+      if (laneId) {
+        const roleOwner: IRoleOwner[] = roleOwners[laneId];
+        if (roleOwner && roleOwner.length) {
+          let replaceWith = roleOwner[0].user?.fields[fieldId]?.toString();
+          const userField = userFieldsConfig.fields.find((f) => f.id === fieldId);
+          if (userField?.type === "select") {
+            const selectVal = userField.fieldvalueswithcaption?.find((v) => v.value === replaceWith);
+            replaceWith = selectVal?.caption ?? replaceWith;
+          }
+          result = replaceAll(result, placeHolder, replaceWith ?? defaultValue, isQuery);
+        } else {
+          result = replaceAll(result, placeHolder, defaultValue, isQuery);
+        }
       }
-      result = replaceAll(result, placeHolder, replaceWith ?? defaultValue, isQuery);
     }
 
     result = replaceAll(result, placeHolder, defaultValue, isQuery);

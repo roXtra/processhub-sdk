@@ -17,19 +17,7 @@ import { IDecisionTask } from "../../todo/todointerfaces.js";
 import { getLastArrayEntry } from "../../tools/array.js";
 import { IInstanceDetails } from "../../instance/instanceinterfaces.js";
 import { IRoxFileFieldConfig } from "../../data/fields/roxfilefield.js";
-import { Bpmn } from "./index.js";
-import { findTask, getFlowElements, getFlowTarget, getLaneNodes, getLaneSetsForProcess, getLanesForProcess, getLanesInLookupOrder } from "./bpmnlookup.js";
-
-function linkFlow(node: Bpmn.IFlowNode | undefined, direction: "incoming" | "outgoing", flow: Bpmn.ISequenceFlow): void {
-  if (!node) return;
-  const flows = direction === "incoming" ? (node.incoming ??= []) : (node.outgoing ??= []);
-  if (!flows.includes(flow)) flows.push(flow);
-}
-
-// JavaScript callers can supply missing XML even though the public SDK method requires a string.
-function checkProcessXml(xml: unknown): void {
-  isTrue(xml != null, "XML string of process should not be null/undefined!");
-}
+import { Bpmn, Bpmndi } from "./index.js";
 
 export class BpmnProcess {
   private moddleContext?: BpmnModdle.IParseResult;
@@ -49,12 +37,8 @@ export class BpmnProcess {
     return this.moddleContext;
   }
 
-  public static addOrUpdateExtension(
-    baseElement: Bpmn.IBaseElement,
-    key: BpmnExtensionName,
-    value: string | boolean | unknown[] | null | undefined,
-    extensionValueType: TaskSettingsValueType,
-  ): void {
+  // oxlint-disable-next-line typescript/no-empty-object-type
+  public static addOrUpdateExtension(baseElement: Bpmn.IBaseElement, key: BpmnExtensionName, value: string | boolean | {}[], extensionValueType: TaskSettingsValueType): void {
     addOrUpdateExtension(baseElement, key, value, extensionValueType);
   }
 
@@ -63,7 +47,7 @@ export class BpmnProcess {
   }
 
   public static getFieldDefinitionsForElement(baseElement: Bpmn.IBaseElement): IFieldDefinition[] | undefined {
-    return getExtensionValues(baseElement).fieldDefinitions;
+    return getExtensionValues(baseElement)?.fieldDefinitions;
   }
 
   public static getFlowNodeDescription(flowNode: Bpmn.IFlowNode): string | undefined {
@@ -139,34 +123,53 @@ export class BpmnProcess {
     const fieldDefinitionsList: IFieldDefinitionItem[] = [];
 
     const process = this.bpmnXml.rootElements.find((e) => e.$type === "bpmn:Process") as Bpmn.IProcess;
-    for (const element of [...process.flowElements, process]) {
-      const fields = getExtensionValues(element).fieldDefinitions ?? [];
-      for (const fieldDefinition of fields) {
-        if (fieldDefinition.type === "ProcessHubRoxFile") {
-          fieldDefinitionsList.push({
-            bpmnTaskId: element.id,
-            isStartEvent: element.$type === "bpmn:StartEvent",
-            fieldDefinition,
+    const elements = process.flowElements;
+    elements.push(process);
+    elements.map((element) => {
+      const extVals = getExtensionValues(element);
+      if (extVals) {
+        const taskFields = getExtensionValues(element).fieldDefinitions;
+        if (taskFields && taskFields.length > 0) {
+          // Currently all tasks have their own fieldDefinitions. It might happen that they have different configs
+          // -> add the first one we find to the result set
+          taskFields.map((taskField) => {
+            if (taskField.type === "ProcessHubRoxFile") {
+              fieldDefinitionsList.push({
+                bpmnTaskId: element.id,
+                isStartEvent: element.$type === "bpmn:StartEvent" ? true : false,
+                fieldDefinition: taskField,
+              });
+            }
           });
         }
       }
-    }
+    });
     return fieldDefinitionsList;
   }
 
   public getFieldDefinitions(): IFieldDefinition[] {
-    const fieldDefinitions = new Map<string, IFieldDefinition>();
+    const fieldDefinitions: IFieldDefinition[] = [];
 
     const elements = this.getSortedActivities(this.processId(), ["bpmn:StartEvent", "bpmn:UserTask", "bpmn:BoundaryEvent"]);
     elements.push(...this.getProcesses());
-    for (const element of elements) {
-      const fields = getExtensionValues(element).fieldDefinitions ?? [];
-      for (const field of fields) {
-        if (!fieldDefinitions.has(field.name)) fieldDefinitions.set(field.name, field);
+    elements.forEach((element) => {
+      const extVals = getExtensionValues(element);
+      if (extVals) {
+        // Reuse the extensions to avoid parsing the form JSON twice.
+        const taskFields = extVals.fieldDefinitions;
+        if (taskFields && taskFields.length > 0) {
+          // Currently all tasks have their own fieldDefinitions. It might happen that they have different configs
+          // -> add the first one we find to the result set
+          taskFields.forEach((taskField) => {
+            if (!fieldDefinitions.some((fieldDefinition) => fieldDefinition.name === taskField.name)) {
+              fieldDefinitions.push(taskField);
+            }
+          });
+        }
       }
-    }
+    });
 
-    return Array.from(fieldDefinitions.values());
+    return fieldDefinitions;
   }
 
   public getFieldDefinitionsOfSpecificType(fieldType: string): IFieldDefinition[] {
@@ -177,11 +180,19 @@ export class BpmnProcess {
    * @deprecated use {@link BpmnProcess#getFieldDefinitionsForElement}
    */
   public getFieldDefinitionsForTask(taskObject: Bpmn.ITask | Bpmn.IActivity): IFieldDefinition[] | undefined {
-    return getExtensionValues(taskObject).fieldDefinitions;
+    return getExtensionValues(taskObject)?.fieldDefinitions;
   }
 
   public async loadXml(processXmlStr: string): Promise<void> {
-    checkProcessXml(processXmlStr);
+    if (processXmlStr == null) {
+      console.log("XML string of process should not be null/undefined!");
+
+      const stack = new Error().stack;
+      console.log("PRINTING CALL STACK");
+      console.log(stack);
+
+      isTrue(processXmlStr != null, "XML string of process should not be null/undefined!");
+    }
 
     const fromXmlRes = await bpmnModdleInstance.fromXML(processXmlStr);
     if (Array.isArray(fromXmlRes)) {
@@ -190,19 +201,35 @@ export class BpmnProcess {
     this.moddleContext = fromXmlRes;
     this.bpmnXml = fromXmlRes.rootElement;
 
-    // Some XML files only declare the connection on the sequence flow itself.
-    for (const flow of this.getSequenceFlowElements()) {
-      linkFlow(flow.sourceRef, "outgoing", flow);
-      linkFlow(flow.targetRef, "incoming", flow);
+    // Fix für startevent
+    const sequenceFlows: Bpmn.ISequenceFlow[] = this.getSequenceFlowElements();
+    for (const sequenceFlow of sequenceFlows) {
+      if (sequenceFlow.sourceRef && sequenceFlow.sourceRef.outgoing == null) {
+        sequenceFlow.sourceRef.outgoing = [];
+      }
+      if (sequenceFlow.sourceRef && !sequenceFlow.sourceRef.outgoing?.includes(sequenceFlow)) {
+        sequenceFlow.sourceRef.outgoing?.push(sequenceFlow);
+      }
+
+      if (sequenceFlow.targetRef && sequenceFlow.targetRef.incoming == null) {
+        sequenceFlow.targetRef.incoming = [];
+      }
+      if (sequenceFlow.targetRef && !sequenceFlow.targetRef.incoming?.includes(sequenceFlow)) {
+        sequenceFlow.targetRef.incoming?.push(sequenceFlow);
+      }
     }
 
     // Fixes für boundary events
     const boundaryEvents: Bpmn.IBoundaryEvent[] = this.getFlowElementsOfType<Bpmn.IBoundaryEvent>("bpmn:BoundaryEvent");
     for (const t of boundaryEvents) {
-      const owner = this.getExistingTask(this.processId(), t.attachedToRef.id);
-      const events = (owner.boundaryEventRefs ??= []);
-      if (!events.some((event) => event.id === t.id)) {
-        events.push(t);
+      // Console.log(this.getExistingTask(this.processId(), t.attachedToRef.id).boundaryEventRefs);
+
+      if (this.getExistingTask(this.processId(), t.attachedToRef.id).boundaryEventRefs == null) {
+        this.getExistingTask(this.processId(), t.attachedToRef.id).boundaryEventRefs = [];
+      }
+
+      if (!this.getExistingTask(this.processId(), t.attachedToRef.id).boundaryEventRefs?.find((e) => e.id === t.id)) {
+        this.getExistingTask(this.processId(), t.attachedToRef.id)?.boundaryEventRefs?.push(t);
       }
     }
 
@@ -222,18 +249,22 @@ export class BpmnProcess {
   public getNextActivities(currentTaskId: string): Bpmn.IFlowNode[] {
     const currentTask = this.getExistingActivityObject(currentTaskId);
 
+    const tmpList: Bpmn.IFlowNode[] = [];
+
     if (currentTask == null) {
       console.error("getNextActivities: currentTask may not be null");
-      return [];
+      return tmpList;
     }
     if (currentTask.outgoing == null) {
       if (currentTask.$type !== "bpmn:EndEvent") {
         console.warn("getNextActivities: currentTask.outgoing should not be null");
       }
-      return [];
+      return tmpList;
     }
 
-    return currentTask.outgoing.map(getFlowTarget).filter((target) => target !== undefined);
+    tmpList.push(...currentTask.outgoing.map((o) => o.targetRef).filter((t) => t != null));
+
+    return tmpList;
   }
 
   private getTaskIdsAfterGateway(currentGatewayId: string, userLanguage: string): IDecisionTask[] {
@@ -253,14 +284,13 @@ export class BpmnProcess {
     const decisionTasks: IDecisionTask[] = [];
     if (gat.outgoing) {
       for (const outgoing of gat.outgoing) {
-        const target = getFlowTarget(outgoing);
-        if (!target) continue;
+        const target = outgoing.targetRef;
         const taskId = target.id;
 
         let nameValue = target.name;
         // If the current target is an unnamed ExclusiveGateway with exactly one outgoing SequenceFlow, use the name of the SequenceFlows target
-        if (!nameValue && target.$type === "bpmn:ExclusiveGateway" && target.outgoing?.length === 1) {
-          nameValue = getFlowTarget(target.outgoing[0])?.name;
+        if (!nameValue && target.$type === "bpmn:ExclusiveGateway" && target.outgoing && target.outgoing.length === 1 && target.outgoing[0].targetRef) {
+          nameValue = target.outgoing[0].targetRef.name;
         }
 
         if (!nameValue) {
@@ -420,7 +450,7 @@ export class BpmnProcess {
   // Get the text that should be displayed on the start button
   public getStartButtonMap(): IStartButtonMap {
     const startEvents = this.getStartEvents(this.processId());
-    if (startEvents.length > 0) {
+    if (startEvents && startEvents.length > 0) {
       const map = {} as IStartButtonMap;
       startEvents.forEach((startEvent) => {
         if (startEvent.eventDefinitions == null || startEvent.eventDefinitions.find((d) => d.$type === "bpmn:LinkEventDefinition")) {
@@ -438,7 +468,7 @@ export class BpmnProcess {
               startEventName: startEvent.name && startEvent.name.trim() !== "" ? startEvent.name : undefined,
               laneId: lane.id,
               onlyRoxFileField,
-              anonymousStart: extVals.anonymousStart,
+              anonymousStart: extVals ? extVals.anonymousStart : false,
             };
           }
         }
@@ -454,7 +484,14 @@ export class BpmnProcess {
   }
 
   private getEvents(processId: string, eventType: string): Bpmn.IFlowElement[] {
-    return getFlowElements(this.getProcess(processId)).filter((element) => element.$type === eventType);
+    if (this.bpmnXml === undefined) {
+      throw new Error("bpmnXml is undefined, please load bpmn XML first!");
+    }
+
+    const process: Bpmn.IProcess = this.bpmnXml.rootElements.find((e) => e.$type === "bpmn:Process" && e.id === processId) as Bpmn.IProcess;
+    const flowElements: Bpmn.IFlowElement[] = process.flowElements.filter((e: Bpmn.IFlowElement) => e.$type === eventType);
+
+    return flowElements;
   }
 
   public getProcessDiagram(): BpmnProcessDiagram {
@@ -462,8 +499,23 @@ export class BpmnProcess {
   }
 
   public getExistingTask(processId: string, taskId: string): Bpmn.ITask {
-    // Preserve the published signature. Internal callers that allow a missing task use findTask directly.
-    return findTask(this.getProcess(processId), taskId) as Bpmn.ITask;
+    if (this.bpmnXml === undefined) {
+      throw new Error("bpmnXml is undefined, please load bpmn XML first!");
+    }
+
+    const process = this.bpmnXml.rootElements.find((e) => e.$type === "bpmn:Process" && e.id === processId) as Bpmn.IProcess;
+    const flowElements: Bpmn.IFlowNode[] = process.flowElements.filter(
+      (e: Bpmn.IFlowNode) =>
+        e.$type === "bpmn:StartEvent" ||
+        e.$type === "bpmn:EndEvent" ||
+        e.$type === "bpmn:UserTask" ||
+        e.$type === "bpmn:SendTask" ||
+        e.$type === "bpmn:ServiceTask" ||
+        e.$type === "bpmn:ScriptTask",
+    );
+    const task = flowElements.find((element) => element.id === taskId);
+
+    return task as Bpmn.ITask;
   }
 
   public changeTaskName(taskId: string, newName: string): void {
@@ -524,33 +576,53 @@ export class BpmnProcess {
   }
 
   public getExistingActivityObject(objectId: string): Bpmn.IActivity | undefined {
-    return getFlowElements(this.getProcess(this.processId())).find((element) => element.id === objectId);
+    if (this.bpmnXml === undefined) {
+      throw new Error("bpmnXml is undefined, please load bpmn XML first!");
+    }
+
+    const process: Bpmn.IProcess = this.bpmnXml.rootElements.find((e) => e.$type === "bpmn:Process" && e.id === this.processId()) as Bpmn.IProcess;
+    const flowElement = process.flowElements.find((e: Bpmn.IActivity) => e.id === objectId);
+    return flowElement;
   }
 
   private getProcessLanes(processId: string): Bpmn.ILane[] {
-    return getLanesForProcess(this.getProcess(processId));
+    const processContext: Bpmn.IProcess = this.getProcess(processId);
+    if (processContext.laneSets) {
+      return processContext.laneSets[0].lanes;
+    } else {
+      return [];
+    }
   }
 
   public getTaskToLaneMap(): ITaskToLaneMapEntry[] {
-    // The engine historically assigned tasks from the first lane set. Later sets can fill gaps.
-    const firstSetByTask = new Map<string, Bpmn.ILane[]>();
-    const assignments: ITaskToLaneMapEntry[] = [];
-    for (const lanes of getLaneSetsForProcess(this.getProcess(this.processId()))) {
-      for (const lane of lanes) {
-        for (const node of getLaneNodes(lane)) {
-          if (node.$type !== "bpmn:UserTask" && node.$type !== "bpmn:SendTask" && node.$type !== "bpmn:ExclusiveGateway") continue;
-          const firstSet = firstSetByTask.get(node.id);
-          if (firstSet && firstSet !== lanes) continue;
-          firstSetByTask.set(node.id, lanes);
-          assignments.push({ taskId: node.id, laneId: lane.id });
-        }
+    let resultMap: ITaskToLaneMapEntry[] = [];
+    const lanes = this.getProcessLanes(this.processId());
+
+    for (const lane of lanes) {
+      const mapForLane = lane.flowNodeRef
+        ? lane.flowNodeRef.filter((node) => node.$type === "bpmn:UserTask" || node.$type === "bpmn:SendTask" || node.$type === "bpmn:ExclusiveGateway")
+        : null;
+      let mapForLaneNodes = null;
+      if (mapForLane != null) {
+        mapForLaneNodes = mapForLane.map((taskNode) => {
+          return { taskId: taskNode.id, laneId: lane.id };
+        });
+      }
+
+      if (mapForLaneNodes != null) {
+        resultMap = resultMap.concat(mapForLaneNodes);
       }
     }
-    return assignments;
+    return resultMap;
   }
 
   public getProcessLane(processId: string, laneId: string): Bpmn.ILane | undefined {
-    return this.getProcessLanes(processId).find((lane) => lane.id === laneId);
+    const processLanes: Bpmn.ILane[] = this.getProcessLanes(processId);
+    if (processLanes) {
+      return processLanes.find((lane) => lane.id === laneId);
+    } else {
+      return undefined;
+    }
   }
 
   private removeSequenceFlow(processId: string, sequenceFlowObject: Bpmn.ISequenceFlow): void {
@@ -571,32 +643,48 @@ export class BpmnProcess {
     // Add an additional lane (=role)
     const lane = bpmnModdleInstance.create("bpmn:Lane", { id: id, name: name, flowNodeRef: [] });
 
-    const process = this.getProcess(processId);
-    const laneSets = (process.laneSets ??= []);
-    const laneSet: Partial<Bpmn.ILaneSet> | undefined = laneSets.at(0);
-    if (laneSet) {
-      (laneSet.lanes ??= []).push(lane);
-    } else {
-      laneSets.push(bpmnModdleInstance.create("bpmn:LaneSet", { id: BpmnProcess.getBpmnId("bpmn:LaneSet"), lanes: [lane] }));
+    const processContext: Bpmn.IProcess = this.getProcess(processId);
+    processContext.laneSets = processContext.laneSets || [];
+    if (processContext.laneSets[0].lanes == null) {
+      processContext.laneSets[0].lanes = [];
     }
+
+    processContext.laneSets[0].lanes.push(lane);
     return id;
   }
 
   public removeTaskObjectFromLanes(processId: string, taskObject: Bpmn.IBaseElement): void {
-    for (const lane of this.getProcessLanes(processId)) {
-      const nodes = getLaneNodes(lane);
-      if (nodes.length) lane.flowNodeRef = nodes.filter((node) => node.id !== taskObject.id);
+    let lanes: Bpmn.ILane[] = this.getProcessLanes(processId);
+
+    for (let laneIndex = 0; laneIndex < lanes.length; laneIndex++) {
+      const laneObject = lanes[laneIndex];
+      if (laneObject.flowNodeRef != null) {
+        laneObject.flowNodeRef = laneObject.flowNodeRef.filter((flowObj) => flowObj.id !== taskObject.id);
+      }
     }
+    lanes = lanes.filter((lane) => {
+      if (lane.flowNodeRef != null) {
+        return lane.flowNodeRef.length > 0;
+      } else {
+        // Wenn flowNodeRef == null, dann ist die Lane erst hinzugefügt worden und darf nicht gelöscht werden, da im nächsten Schritt die Tasks hinzugefügt werden
+        return false;
+      }
+    });
   }
 
-  private addTaskToLane(processId: string, laneId: string | null | undefined, taskObject: Bpmn.IBaseElement): void {
+  private addTaskToLane(processId: string, laneId: string, taskObject: Bpmn.IBaseElement): void {
     // Task objekt wieder zur neuen rolle hinzufügen
     // process in lane einfügen // ID von selected Role in der UI entspricht der LaneID
     if (laneId != null) {
       const laneObject = this.getProcessLane(processId, laneId);
       if (laneObject) {
-        const nodes = getLaneNodes(laneObject);
-        if (!nodes.includes(taskObject)) laneObject.flowNodeRef = [...nodes, taskObject];
+        if (laneObject.flowNodeRef == null) {
+          laneObject.flowNodeRef = [];
+        }
+
+        if (!laneObject.flowNodeRef.includes(taskObject)) {
+          laneObject.flowNodeRef.push(taskObject);
+        }
       }
     }
   }
@@ -655,7 +743,7 @@ export class BpmnProcess {
 
     const res = this.removeElementWithAllReferences(delTaskId);
 
-    const objToDelete = findTask(this.getProcess(this.processId()), delTaskId);
+    const objToDelete = this.getExistingTask(this.processId(), delTaskId);
     if (objToDelete != null) {
       this.removeTaskObjectFromLanes(this.processId(), objToDelete);
     }
@@ -673,8 +761,7 @@ export class BpmnProcess {
           // Remove gateway and all sfs
           this.removeElementWithAllReferences(targetObj.id);
           // Next or end element
-          const next = rowDetails.at(rowNumber + 1);
-          const newTargetId = next ? next.taskId : this.getEndEvents(this.processId())[0].id;
+          const newTargetId = rowDetails[rowNumber + 1] != null ? rowDetails[rowNumber + 1].taskId : this.getEndEvents(this.processId())[0].id;
           targetObj = this.getExistingActivityObject(newTargetId);
 
           res.objectIdsWithMissingSource = res.objectIdsWithMissingSource.filter((obj) => obj !== targetId);
@@ -755,7 +842,7 @@ export class BpmnProcess {
       // del gate from flowElements
 
       process.flowElements = process.flowElements.filter((el) => el.id !== gateway.id);
-      this.removeTaskObjectFromLanes(process.id, gateway);
+      process.laneSets?.forEach((lane) => lane.lanes.forEach((l) => (l.flowNodeRef = l.flowNodeRef.filter((fil) => fil.id !== gateway.id))));
       process.flowElements = process.flowElements.filter((el) => gateway.outgoing?.find((e) => e.id === el.id) == null);
 
       if (rowDetails[rowNumber].jumpsTo.length > 0) {
@@ -797,8 +884,8 @@ export class BpmnProcess {
       newTaskRowDetails.taskId = id;
     }
 
-    const processContext = this.getProcess(this.processId());
-    let focusedTask = findTask(processContext, newTaskRowDetails.taskId);
+    let focusedTask: Bpmn.ITask = this.getExistingTask(this.processId(), newTaskRowDetails.taskId);
+    const processContext: Bpmn.IProcess = this.getProcess(this.processId());
 
     if (focusedTask == null) {
       focusedTask = bpmnModdleInstance.create(newTaskRowDetails.taskType as "bpmn:UserTask", {
@@ -829,29 +916,43 @@ export class BpmnProcess {
 
     // NEXT object
     let nextElement: Bpmn.IActivity | undefined;
-    const nextRow = rowDetails.at(focusedRowNumber + 1);
-    if (!nextRow) {
+    if (rowDetails[focusedRowNumber + 1] == null) {
       nextElement = getLastArrayEntry(this.getEndEvents(this.processId()));
     } else {
-      nextElement = this.getExistingActivityObject(nextRow.taskId);
+      nextElement = this.getExistingActivityObject(rowDetails[focusedRowNumber + 1].taskId);
     }
 
-    const targetRefsOfPrevUnique = new Set(previousElements.flatMap((element) => element.outgoing?.map((flow) => flow.targetRef.id) ?? []));
-
-    // Remove all outgoings from previous
-    previousElements.forEach((previousElement) => {
-      previousElement.outgoing?.forEach((out) => {
-        this.removeSequenceFlow(this.processId(), out);
+    let targetRefsOfPrev: string[] = [];
+    if (previousElements != null) {
+      previousElements.forEach((start) => {
+        if (start.outgoing) {
+          targetRefsOfPrev = targetRefsOfPrev.concat(start.outgoing.map((out) => out.targetRef.id));
+        }
       });
-
-      const sfObj = this.getSequenceFlowElements().find((sf) => sf.sourceRef.id === previousElement.id && sf.targetRef.id === nextElement?.id);
-      if (sfObj) {
-        this.removeSequenceFlow(this.processId(), sfObj);
-      }
-      if (targetElement) {
-        this.addSequenceFlow(this.processId(), previousElement, targetElement, true);
+    }
+    const targetRefsOfPrevUnique: string[] = [];
+    targetRefsOfPrev.forEach((item) => {
+      if (!targetRefsOfPrevUnique.includes(item)) {
+        targetRefsOfPrevUnique.push(item);
       }
     });
+
+    // Remove all outgoings from previous
+    if (previousElements != null) {
+      previousElements.forEach((previousElement) => {
+        previousElement.outgoing?.forEach((out) => {
+          this.removeSequenceFlow(this.processId(), out);
+        });
+
+        const sfObj = this.getSequenceFlowElements().find((sf) => sf.sourceRef.id === previousElement.id && sf.targetRef.id === nextElement?.id);
+        if (sfObj) {
+          this.removeSequenceFlow(this.processId(), sfObj);
+        }
+        if (targetElement) {
+          this.addSequenceFlow(this.processId(), previousElement, targetElement, true);
+        }
+      });
+    }
 
     for (const targetRefId of targetRefsOfPrevUnique) {
       const tmpTargetElement = this.getExistingActivityObject(targetRefId);
@@ -981,38 +1082,74 @@ export class BpmnProcess {
    * @return {Bpmn.ILane} the lane or undefined, if not found
    */
   public getLane(laneId: string): Bpmn.ILane | undefined {
-    // A lane hidden by a later role with the same name is still addressable by ID.
-    for (const lanes of this.getLaneSets()) {
-      const match = lanes.find((lane) => lane.id === laneId);
-      if (match) return match;
-    }
-    return undefined;
+    const lanes: Bpmn.ILane[] = this.getLanes(false);
+    return lanes.find((l) => l.id === laneId);
   }
 
   /**
-   * Gets the process lanes for role lookup. A later lane set takes precedence for duplicate names.
+   * Gets the lanes of the process
    * @param onlyLanesWithTasks if true, only lanes containing a task are returned
    * @return {Bpmn.ILane[]} the lanes of the process - if onlyLanesWithTasks is true, only the lanes containing a task are returned
    */
   public getLanes(onlyLanesWithTasks: boolean): Bpmn.ILane[] {
-    const lanes = getLanesInLookupOrder(this.getLaneSets());
-    return onlyLanesWithTasks ? lanes.filter((lane) => getLaneNodes(lane).length > 0) : lanes;
-  }
+    if (this.bpmnXml === undefined) {
+      throw new Error("bpmnXml is undefined, please load bpmn XML first!");
+    }
 
-  private getLaneSets(): Bpmn.ILane[][] {
-    const processes = this.getProcesses() as Bpmn.IProcess[];
-    return processes.flatMap(getLaneSetsForProcess).filter((lanes) => lanes.length > 0);
+    let laneElementsList: Bpmn.ILane[] = [];
+    const processes: Bpmn.IProcess[] = this.bpmnXml.rootElements.filter((e: Bpmn.IRootElement) => e.$type === "bpmn:Process") as Bpmn.IProcess[];
+
+    for (let i = 0; i < processes.length; i++) {
+      const laneSetElements = processes[i].laneSets?.filter((e: Bpmn.ILaneSet) => e.$type === "bpmn:LaneSet");
+      if (laneSetElements) {
+        for (let t = 0; t < laneSetElements.length; t++) {
+          if (laneSetElements[t].lanes != null) {
+            laneElementsList = laneSetElements[t].lanes.filter((lane) => {
+              if (onlyLanesWithTasks) {
+                if (lane.flowNodeRef != null && lane.flowNodeRef.length > 0) {
+                  return true;
+                } else {
+                  return false;
+                }
+              } else {
+                return true;
+              }
+            });
+          }
+        }
+      }
+    }
+
+    return laneElementsList;
   }
 
   public getLaneOfFlowNode(flowNodeId: string): Bpmn.ILane | undefined {
-    // Only the last populated lane set can grant start permissions. Other nodes may fall back to earlier sets.
-    const sets = this.getLaneSets();
-    for (let i = sets.length - 1; i >= 0; i--) {
-      const allowStart = i === sets.length - 1;
-      const match = sets[i].find((lane) => getLaneNodes(lane).some((node) => node.id === flowNodeId && (allowStart || node.$type !== "bpmn:StartEvent")));
-      if (match) return match;
+    if (this.bpmnXml === undefined) {
+      throw new Error("bpmnXml is undefined, please load bpmn XML first!");
     }
-    return undefined;
+
+    let laneElement: Bpmn.ILane | undefined = undefined;
+    const processes: Bpmn.IProcess[] = this.bpmnXml.rootElements.filter((e: Bpmn.IRootElement) => e.$type === "bpmn:Process") as Bpmn.IProcess[];
+
+    for (let i = 0; i < processes.length; i++) {
+      const laneSetElements = processes[i].laneSets?.filter((e: Bpmn.ILaneSet) => e.$type === "bpmn:LaneSet");
+      if (laneSetElements) {
+        for (let t = 0; t < laneSetElements.length; t++) {
+          if (laneSetElements[t].lanes != null) {
+            laneElement = laneSetElements[t].lanes.find((lane) => {
+              if (lane.flowNodeRef != null) {
+                const flowObj = lane.flowNodeRef.find((fo) => fo.id === flowNodeId);
+                if (flowObj != null) {
+                  return true;
+                }
+              }
+              return false;
+            });
+          }
+        }
+      }
+    }
+    return laneElement;
   }
 
   /**
@@ -1023,10 +1160,12 @@ export class BpmnProcess {
     const laneIds: string[] = [];
 
     const startEvents: Bpmn.IStartEvent[] = this.getStartEvents(this.processId());
-    for (const startEvent of startEvents) {
-      const startLane = this.getLaneOfFlowNode(startEvent.id);
-      if (startLane != null) {
-        laneIds.push(startLane.id);
+    if (startEvents) {
+      for (const startEvent of startEvents) {
+        const startLane = this.getLaneOfFlowNode(startEvent.id);
+        if (startLane != null) {
+          laneIds.push(startLane.id);
+        }
       }
     }
 
@@ -1043,35 +1182,53 @@ export class BpmnProcess {
 
   public getSortedActivities(processId: string, types: Bpmn.ElementType[]): Bpmn.IActivity[] {
     const startEvents: Bpmn.IStartEvent[] = this.getStartEvents(processId);
-    if (startEvents.length === 0) {
+    if (startEvents == null || startEvents.length === 0) {
       return []; // Process definition is not correct, but function should be fault tolerant
     }
 
-    const sortedTasks = new Map<string, Bpmn.IActivity>();
-    const visited = new Set<string>();
-    const queue: (Bpmn.IFlowNode | undefined)[] = [...startEvents];
-    // Visit outgoing flows before boundary events in breadth-first order.
-    for (const node of queue) {
-      if (!node || visited.has(node.id)) continue;
-      visited.add(node.id);
-      if (types.includes(node.$type)) sortedTasks.set(node.id, node);
+    const sortedTasks: Bpmn.ITask[] = [];
 
-      for (const flow of node.outgoing ?? []) {
-        const target = getFlowTarget(flow);
-        if (target) queue.push(target);
-      }
-      for (const boundary of (node as Bpmn.IActivity).boundaryEventRefs ?? []) {
-        queue.push(boundary);
+    const flowNodeQueue: Bpmn.IFlowNode[] = [];
+    startEvents.forEach((s) => flowNodeQueue.push(s));
+
+    const checkedFlowNodes: Bpmn.IFlowNode[] = [];
+
+    while (flowNodeQueue.length) {
+      const curElem = flowNodeQueue.shift();
+      if (curElem) {
+        if (checkedFlowNodes.find((s) => s.id === curElem.id) == null) {
+          if (types.includes(curElem.$type)) {
+            sortedTasks.push(curElem as Bpmn.ITask);
+          }
+
+          if (curElem.outgoing && curElem.outgoing.length) {
+            curElem.outgoing.forEach((o) => {
+              if (o && o.targetRef) {
+                flowNodeQueue.push(o.targetRef);
+              }
+            });
+          }
+          if ((curElem as Bpmn.IActivity).boundaryEventRefs) {
+            (curElem as Bpmn.IActivity).boundaryEventRefs?.forEach((b) => flowNodeQueue.push(b));
+          }
+          checkedFlowNodes.push(curElem);
+        }
       }
     }
 
-    // Append disconnected activities in the requested type order.
+    // Nochmals alle Activities iterieren und fehlende anfügen
     for (const type of types) {
-      for (const task of this.getEvents(processId, type)) {
-        if (!sortedTasks.has(task.id)) sortedTasks.set(task.id, task);
+      const tasks = this.getEvents(processId, type);
+      if (tasks != null) {
+        tasks.map((task) => {
+          if (sortedTasks.find((e) => e.id === task.id) == null) {
+            sortedTasks.push(task as Bpmn.ITask);
+          }
+        });
       }
     }
-    return Array.from(sortedTasks.values());
+
+    return sortedTasks;
   }
 
   private getFlowElementsOfTypes<T extends Bpmn.IBaseElement>(types: Bpmn.bpmnType[]): T[] {
@@ -1083,8 +1240,27 @@ export class BpmnProcess {
   }
 
   private getFlowElementsOfType<T extends Bpmn.IBaseElement>(type: Bpmn.bpmnType): T[] {
-    const processes = this.getProcesses() as Bpmn.IProcess[];
-    return processes.flatMap(getFlowElements).filter((element) => element.$type === type) as T[];
+    if (this.bpmnXml === undefined) {
+      throw new Error("bpmnXml is undefined, please load bpmn XML first!");
+    }
+
+    const elements: T[] = [];
+    const processes: Bpmn.IProcess[] = this.bpmnXml.rootElements.filter((e) => e.$type === "bpmn:Process") as Bpmn.IProcess[];
+
+    for (let i = 0; i < processes.length; i++) {
+      if (processes[i].flowElements) {
+        const flowElements: Bpmn.IFlowElement[] = processes[i].flowElements.filter((e) => {
+          return e.$type === type;
+        });
+        // Jeder SeqenceFlow soll direkt in der Liste sein
+        for (let i = 0; i < flowElements.length; i++) {
+          const element = flowElements[i] as T;
+          elements.push(element);
+        }
+      }
+    }
+
+    return elements;
   }
 
   public getAllSubprocesses(): Bpmn.IFlowElement[] {
@@ -1134,21 +1310,38 @@ export class BpmnProcess {
   public getPreviousSequenceFlowName(targetId: string, sourceId: string): string | undefined {
     const sourceObj = this.getExistingActivityObject(sourceId);
 
-    for (const outgoing of sourceObj?.outgoing ?? []) {
-      const first = getFlowTarget(outgoing);
-      if (!first) continue;
-
-      // Follow gateways in breadth-first order. A cycle must not re-enqueue a node.
-      const queue = [first];
-      const visited = new Set([first.id]);
-      for (const current of queue) {
-        if (current.id === targetId) return outgoing.name?.trim() ? outgoing.name : undefined;
-        if (current.$type !== "bpmn:ExclusiveGateway") continue;
-        for (const flow of current.outgoing ?? []) {
-          const target = getFlowTarget(flow);
-          if (target && !visited.has(target.id)) {
-            visited.add(target.id);
-            queue.push(target);
+    if (sourceObj?.outgoing) {
+      for (const outgoing of sourceObj.outgoing) {
+        if (outgoing.targetRef) {
+          const queue = [outgoing.targetRef];
+          const visited: { [id: string]: boolean } = {
+            [outgoing.targetRef.id]: true,
+          };
+          // Check all targets that are reachable directly or connected via ExclusiveGateways
+          while (queue.length) {
+            const curElem = queue.shift();
+            if (curElem) {
+              if (curElem.id === targetId) {
+                if (outgoing.name != null && outgoing.name.trim().length > 0) {
+                  // Ignore empty flow names
+                  return outgoing.name;
+                } else {
+                  return undefined;
+                }
+              }
+              if (curElem.$type === "bpmn:ExclusiveGateway") {
+                if (curElem.outgoing) {
+                  for (const gwOut of curElem.outgoing) {
+                    if (gwOut.targetRef) {
+                      if (!visited[gwOut.targetRef.id]) {
+                        visited[gwOut.targetRef.id] = true;
+                        queue.push(gwOut.targetRef);
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -1158,21 +1351,24 @@ export class BpmnProcess {
   }
 
   public getSharedOutgoingElementId(taskIds: string[]): string | undefined {
-    const counts = new Map<string, number>();
+    const map: { [key: string]: number } = {};
     taskIds.forEach((taskId) => {
       const obj = this.getExistingActivityObject(taskId);
       obj?.incoming?.forEach((inc) => {
-        const id = inc.sourceRef.id;
-        counts.set(id, (counts.get(id) ?? 0) + 1);
+        if (map[inc.sourceRef.id] != null) {
+          map[inc.sourceRef.id]++;
+        } else {
+          map[inc.sourceRef.id] = 1;
+        }
       });
     });
 
     let biggestKey = undefined;
     let biggestLength = 0;
-    for (const [id, count] of counts) {
-      if (count > biggestLength) {
-        biggestKey = id;
-        biggestLength = count;
+    for (const key in map) {
+      if (biggestLength < map[key]) {
+        biggestKey = key;
+        biggestLength = map[key];
       }
     }
 
@@ -1309,13 +1505,26 @@ export class BpmnProcess {
   }
 
   private removeLanesWithoutShape(): void {
-    const definitions = this.getBpmnDefinitions();
-    // Models without a diagram have no shapes to compare against.
-    if (!Array.isArray(definitions.diagrams) || !definitions.diagrams.at(0)?.plane.planeElement) return;
+    if (this.bpmnXml === undefined) {
+      throw new Error("bpmnXml is undefined, please load bpmn XML first!");
+    }
 
-    const laneSet = this.getProcess(this.processId()).laneSets?.at(0);
-    if (laneSet && Array.isArray(laneSet.lanes)) {
-      laneSet.lanes = laneSet.lanes.filter((lane) => this.processDiagram.getShapeFromDiagram(lane.id) !== undefined);
+    const process = this.getProcess(this.processId());
+    const diagram = this.bpmnXml.diagrams[0];
+    if (process.laneSets) {
+      const laneSet = process.laneSets[0];
+
+      laneSet.lanes = laneSet.lanes.filter((lane) => {
+        for (const planeElement of diagram.plane.planeElement) {
+          if (planeElement.$type === "bpmndi:BPMNShape") {
+            const bpmndiBPMNShape: Bpmndi.IBPMNShape = planeElement as Bpmndi.IBPMNShape;
+            if (bpmndiBPMNShape.bpmnElement && bpmndiBPMNShape.bpmnElement.id === lane.id) {
+              return true;
+            }
+          }
+        }
+        return false;
+      });
     }
   }
 

@@ -1,3 +1,5 @@
 export function isMicrosoftEdge(): boolean {
-  return typeof navigator !== "undefined" && /Edge\/1./i.test(navigator.userAgent);
+  if (typeof navigator === "undefined" || navigator == null) return false;
+
+  return /Edge\/1./i.test(navigator.userAgent);
 }

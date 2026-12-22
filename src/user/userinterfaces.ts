@@ -31,7 +31,7 @@ export function hasSetCorporateDesignRight(user: IUserDetails | IUserDetailsNoEx
   if (user.isSystemUser) {
     return true;
   }
-  return Array.isArray(user.extendedRights) && user.extendedRights.includes("Z1");
+  return user.extendedRights && user.extendedRights.includes("Z1");
 }
 
 export interface IRoxtraUserDetails {
@@ -117,7 +117,7 @@ export const emptyUser: IUserDetails = {
   userFieldsConfig: { fields: [] },
 };
 
-export function getUserWorkspace(user: IUserDetails | undefined | null, workspaceId: string): IWorkspaceDetails | undefined {
+export function getUserWorkspace(user: IUserDetails, workspaceId: string): IWorkspaceDetails | undefined {
   if (user == null) {
     return undefined;
   }

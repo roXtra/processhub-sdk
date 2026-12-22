@@ -1,5 +1,5 @@
 import Joi from "joi";
-import { IFieldConfig, IFieldConfigSchema } from "../datainterfaces.js";
+import { IFieldConfig, IFieldConfigObject } from "../datainterfaces.js";
 
 export interface IRoxFileFieldValue {
   url?: string;
@@ -23,7 +23,7 @@ export interface IRoxFileFieldConfig extends IFieldConfig {
   /**
    * @deprecated use mimeTypeIcon
    */
-  roxFileIconUrl?: string | undefined;
+  roxFileIconUrl: string | undefined;
   /**
    * File name of the mime type icon without URL/hostname (eg "docx.svg")
    */
@@ -34,11 +34,13 @@ export interface IRoxFileFieldConfig extends IFieldConfig {
   roxWorkflowField: boolean | undefined;
 }
 
-export const IRoxFileFieldConfigSchema = IFieldConfigSchema.append({
-  roxFileName: Joi.string().allow(""),
-  roxFileId: Joi.number(),
-  // Older processes store the full URL instead of the icon file name.
-  roxFileIconUrl: Joi.string().allow(""),
-  mimeTypeIcon: Joi.string().allow(""),
-  roxWorkflowField: Joi.boolean().allow(""),
-});
+const IRoxFileFieldConfigObject: IRoxFileFieldConfig = {
+  roxFileName: Joi.string().allow("") as unknown as string,
+  roxFileId: Joi.number() as unknown as number,
+  roxFileIconUrl: Joi.string().allow("") as unknown as string,
+  mimeTypeIcon: Joi.string().allow("") as unknown as string,
+  roxWorkflowField: Joi.boolean().allow("") as unknown as boolean,
+  ...IFieldConfigObject,
+};
+
+export const IRoxFileFieldConfigSchema = Joi.object(IRoxFileFieldConfigObject);
