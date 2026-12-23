@@ -84,7 +84,7 @@
     "@types/react": "^18.3.33",
     "@types/sqlstring": "^2.3.2",
     "@types/utf8": "^3.0.3",
-    "@typescript/native": "npm:typescript@^7.0.2",
+    "@typescript/native": "npm:typescript@^7.1.2",
     "c8": "^12.0.0",
     "chai": "^6.3.0",
     "chai-exclude": "^3.0.1",
